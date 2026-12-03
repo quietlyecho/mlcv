@@ -1,6 +1,6 @@
 """Data, loss and the gradient-descent loop for simple linear regression.
 
-Everything here is plain NumPy; the plotting modules only read its output.
+Everything here is plain NumPy; the animation only reads its output.
 """
 
 from __future__ import annotations

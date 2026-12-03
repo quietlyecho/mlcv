@@ -1,15 +1,13 @@
 """Gradient descent on a simple linear regression.
 
 Fit ``y_hat = w * x + b`` to noisy synthetic data by minimising the mean
-squared error (MSE) with full-batch gradient descent, then visualise the run
-as a static matplotlib figure or as a pygame-ce animation.
+squared error (MSE) with full-batch gradient descent, then play the run as a
+pygame-ce animation.
 
 Modules
 -------
 core
     Data, loss, gradient and the descent loop (NumPy only).
-static
-    :func:`plot_static`, the three-panel matplotlib figure.
 animation
     :func:`animate`, the pygame-ce window.
 _pygame_draw
@@ -17,9 +15,8 @@ _pygame_draw
 
 Usage
 -----
-    python -m mlcv.gradient_descent                      # static figure
-    python -m mlcv.gradient_descent --save gd.png        # save, don't show
-    python -m mlcv.gradient_descent --mode animate       # pygame animation
+    python -m mlcv.gradient_descent                      # default run
+    python -m mlcv.gradient_descent --speed 20           # faster playback
     python -m mlcv.gradient_descent --lr 0.22            # near the edge
 """
 
@@ -33,7 +30,6 @@ from mlcv.gradient_descent.core import (
     mse_loss,
     run_gradient_descent,
 )
-from mlcv.gradient_descent.static import plot_static
 
 __all__ = [
     "GDHistory",
@@ -43,6 +39,5 @@ __all__ = [
     "make_data",
     "mse_gradient",
     "mse_loss",
-    "plot_static",
     "run_gradient_descent",
 ]
