@@ -1,7 +1,7 @@
 # MLCV
 
 `mlcv` stands for Machine Learning Concept Visualizer. It provides tools for
-users to generate visualization (static or animated) which aims to help users
+users to generate animated visualizations which aim to help users
 understand concepts in the field of machine learning (ML).
 
 # Motivation
@@ -22,8 +22,7 @@ concrete visualizations.
 
 # Tools for Visualization
 
-Static images will be built with `matplotlib` and `seaborn`, while animated
-visualizations will be built with `pygame-ce`.
+Animated visualizations are built with `pygame-ce`.
 
 # Covered Concepts
 

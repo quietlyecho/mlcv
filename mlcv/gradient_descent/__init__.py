@@ -1,23 +1,29 @@
 """Gradient descent on a simple linear regression.
 
-Fit ``y_hat = w * x + b`` to noisy synthetic data by minimising the mean
-squared error (MSE) with full-batch gradient descent, then play the run as a
-pygame-ce animation.
+Fit ``y_hat = beta1 * x + beta0`` to noisy synthetic data by minimising the
+residual sum of squares (RSS) with full-batch gradient descent, and play the
+run in an interactive pygame-ce window.
 
 Modules
 -------
 core
     Data, loss, gradient and the descent loop (NumPy only).
+scene
+    The three plot panels: data, RSS contours, RSS per step.
 animation
-    :func:`animate`, the pygame-ce window.
+    :func:`animate`: the window, its settings column and event loop.
+cli
+    Options for the ``mlcv gd`` subcommand.
 _pygame_draw
-    Generic pygame drawing helpers (viewport, text, axes).
+    Generic pygame drawing helpers (viewport, text, axes, colormap).
+_pygame_widgets
+    Generic pygame widgets (number field, button).
 
 Usage
 -----
-    python -m mlcv.gradient_descent                      # default run
-    python -m mlcv.gradient_descent --speed 20           # faster playback
-    python -m mlcv.gradient_descent --lr 0.22            # near the edge
+    mlcv gd                         # default run
+    mlcv gd --interval 0.5          # slower playback
+    mlcv gd --lr 0.004              # near the edge of stability
 """
 
 from mlcv.gradient_descent.animation import animate
@@ -26,8 +32,8 @@ from mlcv.gradient_descent.core import (
     least_squares_fit,
     loss_window,
     make_data,
-    mse_gradient,
-    mse_loss,
+    rss_gradient,
+    rss_loss,
     run_gradient_descent,
 )
 
@@ -37,7 +43,7 @@ __all__ = [
     "least_squares_fit",
     "loss_window",
     "make_data",
-    "mse_gradient",
-    "mse_loss",
+    "rss_gradient",
+    "rss_loss",
     "run_gradient_descent",
 ]

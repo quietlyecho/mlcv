@@ -1,11 +1,12 @@
 """Data, loss and the gradient-descent loop for simple linear regression.
 
-Everything here is plain NumPy; the animation only reads its output.
+The model is ``y_hat = beta1 * x + beta0`` and the loss is the residual sum
+of squares (RSS). Everything here is plain NumPy; the animation only reads
+its output.
 """
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,8 +14,9 @@ from numpy.typing import NDArray
 
 FloatArray = NDArray[np.float64]
 
-# A loss above this is treated as divergence and the run is cut short.
-_DIVERGENCE_LOSS = 1e8
+# A run counts as diverged once its loss grows this many times past the
+# starting loss (or past 1, if the start is already near zero).
+_DIVERGENCE_FACTOR = 1e6
 
 
 @dataclass(frozen=True)
@@ -23,45 +25,48 @@ class GDHistory:
 
     Attributes
     ----------
-    w, b : FloatArray
-        Slope and intercept at steps ``0, 1, ..., n_steps``.
+    beta0, beta1 : FloatArray
+        Intercept and slope at steps ``0, 1, ..., n_steps``.
     loss : FloatArray
-        MSE at each step.
-    grad_w, grad_b : FloatArray
+        RSS at each step.
+    grad_beta0, grad_beta1 : FloatArray
         Gradient components evaluated at each step.
     lr : float
         Learning rate used for the run.
+    diverged : bool
+        True if the run was cut short because the loss blew up.
     """
 
-    w: FloatArray
-    b: FloatArray
+    beta0: FloatArray
+    beta1: FloatArray
     loss: FloatArray
-    grad_w: FloatArray
-    grad_b: FloatArray
+    grad_beta0: FloatArray
+    grad_beta1: FloatArray
     lr: float
+    diverged: bool = False
 
     @property
     def n_steps(self) -> int:
         """Number of update steps actually taken."""
-        return len(self.w) - 1
+        return len(self.beta0) - 1
 
 
 def make_data(
     n: int = 50,
-    slope: float = 2.0,
-    intercept: float = -1.0,
+    beta0: float = -1.0,
+    beta1: float = 2.0,
     noise: float = 1.0,
     x_range: tuple[float, float] = (-2.0, 4.0),
     seed: int = 0,
 ) -> tuple[FloatArray, FloatArray]:
-    """Sample points from ``y = slope * x + intercept + N(0, noise^2)``.
+    """Sample points from ``y = beta1 * x + beta0 + N(0, noise^2)``.
 
     Parameters
     ----------
     n : int
         Number of points.
-    slope, intercept : float
-        Parameters of the true line.
+    beta0, beta1 : float
+        Intercept and slope of the true line.
     noise : float
         Standard deviation of the Gaussian noise added to ``y``.
     x_range : tuple of float
@@ -76,89 +81,89 @@ def make_data(
     """
     rng = np.random.default_rng(seed)
     x = rng.uniform(*x_range, size=n)
-    y = slope * x + intercept + rng.normal(0.0, noise, size=n)
+    y = beta1 * x + beta0 + rng.normal(0.0, noise, size=n)
     return x, y
 
 
-def mse_loss(
-    w: float | FloatArray,
-    b: float | FloatArray,
+def rss_loss(
+    beta0: float | FloatArray,
+    beta1: float | FloatArray,
     x: FloatArray,
     y: FloatArray,
 ) -> FloatArray:
-    """Mean squared error of the line ``w * x + b``.
+    """Residual sum of squares of the line ``beta1 * x + beta0``.
 
-    ``w`` and ``b`` may be scalars or broadcastable arrays, so the whole loss
-    surface can be evaluated on a grid in one call.
+    ``beta0`` and ``beta1`` may be scalars or broadcastable arrays, so the
+    whole loss surface can be evaluated on a grid in one call.
 
     Parameters
     ----------
-    w, b : float or FloatArray
-        Slope(s) and intercept(s).
+    beta0, beta1 : float or FloatArray
+        Intercept(s) and slope(s).
     x, y : FloatArray
         Data of shape ``(n,)``.
 
     Returns
     -------
     FloatArray
-        Loss with the broadcast shape of ``w`` and ``b``.
+        Loss with the broadcast shape of ``beta0`` and ``beta1``.
 
     Notes
     -----
-    Expanding ``mean((w x + b - y)^2)`` gives
+    Expanding ``sum((beta1 x + beta0 - y)^2)`` gives ``n`` times
 
     .. math::
 
-        w^2 \\overline{x^2} + 2wb\\,\\bar{x} + b^2
-        - 2w\\,\\overline{xy} - 2b\\,\\bar{y} + \\overline{y^2},
+        \\beta_1^2 \\overline{x^2} + 2\\beta_0\\beta_1\\bar{x} + \\beta_0^2
+        - 2\\beta_1\\overline{xy} - 2\\beta_0\\bar{y} + \\overline{y^2},
 
     which needs only five sample moments and no ``(grid, n)`` temporary.
     """
-    w = np.asarray(w, dtype=float)
-    b = np.asarray(b, dtype=float)
+    b0 = np.asarray(beta0, dtype=float)
+    b1 = np.asarray(beta1, dtype=float)
     m_x, m_y = x.mean(), y.mean()
     m_xx, m_xy, m_yy = (x * x).mean(), (x * y).mean(), (y * y).mean()
-    return (
-        w * w * m_xx
-        + 2.0 * w * b * m_x
-        + b * b
-        - 2.0 * w * m_xy
-        - 2.0 * b * m_y
+    return len(x) * (
+        b1 * b1 * m_xx
+        + 2.0 * b0 * b1 * m_x
+        + b0 * b0
+        - 2.0 * b1 * m_xy
+        - 2.0 * b0 * m_y
         + m_yy
     )
 
 
-def mse_gradient(
-    w: float, b: float, x: FloatArray, y: FloatArray
+def rss_gradient(
+    beta0: float, beta1: float, x: FloatArray, y: FloatArray
 ) -> tuple[float, float]:
-    """Gradient of the MSE with respect to ``(w, b)``.
+    """Gradient of the RSS with respect to ``(beta0, beta1)``.
 
     Parameters
     ----------
-    w, b : float
-        Current slope and intercept.
+    beta0, beta1 : float
+        Current intercept and slope.
     x, y : FloatArray
         Data of shape ``(n,)``.
 
     Returns
     -------
     tuple of float
-        ``(dL/dw, dL/db) = (2 mean(r x), 2 mean(r))`` with residual
-        ``r = w x + b - y``.
+        ``(dL/dbeta0, dL/dbeta1) = (2 sum(r), 2 sum(r x))`` with residual
+        ``r = beta1 x + beta0 - y``.
     """
-    r = w * x + b - y
-    return float(2.0 * np.mean(r * x)), float(2.0 * np.mean(r))
+    r = beta1 * x + beta0 - y
+    return float(2.0 * np.sum(r)), float(2.0 * np.sum(r * x))
 
 
 def run_gradient_descent(
     x: FloatArray,
     y: FloatArray,
-    lr: float = 0.05,
+    lr: float = 0.001,
     n_steps: int = 100,
-    w0: float = -2.0,
-    b0: float = 4.0,
+    beta0_init: float = 4.0,
+    beta1_init: float = -2.0,
 ) -> GDHistory:
-    """Run full-batch gradient descent on the MSE.
+    """Run full-batch gradient descent on the RSS.
 
     Parameters
     ----------
@@ -168,56 +173,52 @@ def run_gradient_descent(
         Learning rate (step size).
     n_steps : int
         Number of update steps.
-    w0, b0 : float
-        Starting slope and intercept.
+    beta0_init, beta1_init : float
+        Starting intercept and slope.
 
     Returns
     -------
     GDHistory
-        Parameters, loss and gradient at every step. Shorter than
-        ``n_steps + 1`` if the run diverged.
+        Parameters, loss and gradient at every step. If the loss blows up,
+        the run stops there: ``diverged`` is True and the history is shorter
+        than ``n_steps + 1``.
 
-    Warns
+    Notes
     -----
-    RuntimeWarning
-        If the loss exceeds an internal threshold, i.e. the run diverged.
+    The RSS gradient grows with the number of points ``n``, so a stable
+    learning rate shrinks like ``1 / n``.
     """
-    w = np.empty(n_steps + 1)
-    b = np.empty(n_steps + 1)
+    beta0 = np.empty(n_steps + 1)
+    beta1 = np.empty(n_steps + 1)
     loss = np.empty(n_steps + 1)
-    grad_w = np.empty(n_steps + 1)
-    grad_b = np.empty(n_steps + 1)
-    w[0], b[0] = w0, b0
-    end = n_steps + 1
+    grad0 = np.empty(n_steps + 1)
+    grad1 = np.empty(n_steps + 1)
+    beta0[0], beta1[0] = beta0_init, beta1_init
+    end, diverged = n_steps + 1, False
 
     for t in range(n_steps + 1):
-        loss[t] = mse_loss(w[t], b[t], x, y)
-        grad_w[t], grad_b[t] = mse_gradient(w[t], b[t], x, y)
-        if loss[t] > _DIVERGENCE_LOSS:
-            warnings.warn(
-                f"Gradient descent diverged at step {t} (lr={lr}); "
-                "try a smaller learning rate.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-            end = t + 1
+        loss[t] = rss_loss(beta0[t], beta1[t], x, y)
+        grad0[t], grad1[t] = rss_gradient(beta0[t], beta1[t], x, y)
+        if t > 0 and loss[t] > _DIVERGENCE_FACTOR * max(loss[0], 1.0):
+            end, diverged = t + 1, True
             break
         if t < n_steps:
-            w[t + 1] = w[t] - lr * grad_w[t]
-            b[t + 1] = b[t] - lr * grad_b[t]
+            beta0[t + 1] = beta0[t] - lr * grad0[t]
+            beta1[t + 1] = beta1[t] - lr * grad1[t]
 
     return GDHistory(
-        w=w[:end],
-        b=b[:end],
+        beta0=beta0[:end],
+        beta1=beta1[:end],
         loss=loss[:end],
-        grad_w=grad_w[:end],
-        grad_b=grad_b[:end],
+        grad_beta0=grad0[:end],
+        grad_beta1=grad1[:end],
         lr=lr,
+        diverged=diverged,
     )
 
 
 def least_squares_fit(x: FloatArray, y: FloatArray) -> tuple[float, float]:
-    """Closed-form least-squares ``(slope, intercept)``, the MSE minimiser.
+    """Closed-form least-squares ``(beta0, beta1)``, the RSS minimiser.
 
     Parameters
     ----------
@@ -227,16 +228,16 @@ def least_squares_fit(x: FloatArray, y: FloatArray) -> tuple[float, float]:
     Returns
     -------
     tuple of float
-        ``(w*, b*)``.
+        ``(beta0*, beta1*)``: intercept, then slope.
     """
     slope, intercept = np.polyfit(x, y, deg=1)
-    return float(slope), float(intercept)
+    return float(intercept), float(slope)
 
 
 def loss_window(
     x: FloatArray, y: FloatArray, history: GDHistory, pad: float = 0.2
 ) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Square ``(w, b)`` window holding the descent path and the optimum.
+    """Square ``(beta0, beta1)`` window holding the path and the optimum.
 
     Parameters
     ----------
@@ -249,7 +250,7 @@ def loss_window(
 
     Returns
     -------
-    w_range, b_range : tuple of float
+    beta0_range, beta1_range : tuple of float
         ``(low, high)`` limits of equal length on both axes.
 
     Notes
@@ -257,10 +258,10 @@ def loss_window(
     A square window plotted with equal aspect keeps the geometry honest:
     each gradient step is then visibly perpendicular to the contour lines.
     """
-    w_star, b_star = least_squares_fit(x, y)
-    ws = np.append(history.w, w_star)
-    bs = np.append(history.b, b_star)
-    w_mid = 0.5 * (ws.min() + ws.max())
-    b_mid = 0.5 * (bs.min() + bs.max())
-    half = 0.5 * max(np.ptp(ws), np.ptp(bs), 1.0) * (1.0 + 2.0 * pad)
-    return (w_mid - half, w_mid + half), (b_mid - half, b_mid + half)
+    b0_star, b1_star = least_squares_fit(x, y)
+    b0s = np.append(history.beta0, b0_star)
+    b1s = np.append(history.beta1, b1_star)
+    b0_mid = 0.5 * (b0s.min() + b0s.max())
+    b1_mid = 0.5 * (b1s.min() + b1s.max())
+    half = 0.5 * max(np.ptp(b0s), np.ptp(b1s), 1.0) * (1.0 + 2.0 * pad)
+    return (b0_mid - half, b0_mid + half), (b1_mid - half, b1_mid + half)

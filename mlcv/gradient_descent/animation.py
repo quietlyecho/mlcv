@@ -1,214 +1,351 @@
-"""pygame-ce animation of a gradient-descent run.
+"""The ``mlcv gd`` window: plot panels, settings column and event loop.
 
-Left panel: data, the current line and its residuals. Right panel: the MSE
-surface over ``(w, b)`` with the descent path and a preview of the next step.
+The window opens paused in a *ready* state, where the initial β0/β1, the
+number of steps, the learning rate and the time between steps can be edited.
+Clicking Start runs gradient descent; ``p`` pauses and resumes. While paused
+mid-run only the time between steps can change, and it applies on resume.
 """
 
 from __future__ import annotations
 
 import os
+from enum import Enum, auto
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from mlcv.gradient_descent._pygame_draw import (
     BG,
+    ERROR,
     MUTED,
-    PANEL,
     TEXT,
     WINDOW,
-    Color,
     Fonts,
-    Viewport,
-    dashed_line,
-    draw_axes,
     draw_text,
-    padded,
+    wrap_text,
 )
-from mlcv.gradient_descent.core import (
-    FloatArray,
-    GDHistory,
-    least_squares_fit,
-    loss_window,
-    mse_loss,
-)
+from mlcv.gradient_descent._pygame_widgets import Button, NumberField
+from mlcv.gradient_descent.core import FloatArray, run_gradient_descent
+from mlcv.gradient_descent.scene import ESTIMATE, MINIMUM, TRUE, Scene
 
 if TYPE_CHECKING:
     import pygame
 
-_DATA: Color = (205, 210, 218)
-_MODEL: Color = (242, 142, 43)
-_OPTIMUM: Color = (236, 112, 160)
+# Settings column geometry.
+_LEFT = 1000
+_RIGHT = 1256
+_COLS = {"true": 1040, "init": 1114, "current": 1188}  # cell left edges
+_CELL_W, _CELL_H = 68, 28
+_ROWS = {"beta0": 90, "beta1": 126}  # cell top edges
+_FIELD_X, _FIELD_W = 1160, 96
 
 
-class _Scene:
-    """Precomputed geometry and drawing for one gradient-descent run."""
+class _State(Enum):
+    READY = auto()  # before Start: everything editable
+    RUNNING = auto()
+    PAUSED = auto()  # mid-run: only the time interval is editable
+    DONE = auto()
+
+
+_BUTTON_LABEL = {
+    _State.READY: "Start",
+    _State.RUNNING: "Pause",
+    _State.PAUSED: "Resume",
+    _State.DONE: "Reset",
+}
+
+
+class _App:
+    """State, widgets and drawing for one ``mlcv gd`` window."""
 
     def __init__(
-        self, x: FloatArray, y: FloatArray, history: GDHistory
+        self,
+        x: FloatArray,
+        y: FloatArray,
+        true_beta: tuple[float, float],
+        beta0_init: float,
+        beta1_init: float,
+        n_steps: int,
+        lr: float,
+        interval: float,
     ) -> None:
-        import pygame
-        from matplotlib import colormaps
-
-        self.x, self.y, self.h = x, y, history
-        self.w_star, self.b_star = least_squares_fit(x, y)
+        self.x, self.y, self.true_beta = x, y, true_beta
         self.fonts = Fonts.default()
 
-        self.data_vp = Viewport((80, 80, 520, 520), padded(x), padded(y))
-        w_range, b_range = loss_window(x, y, history)
-        self.loss_vp = Viewport((720, 80, 520, 520), w_range, b_range)
+        def cell(row: str) -> tuple[int, int, int, int]:
+            return (_COLS["init"], _ROWS[row], _CELL_W, _CELL_H)
 
-        # Banded heatmap of log-loss: low loss is dark (a deep valley), high
-        # loss is pale, and the bands read as contour lines.
-        _, _, width, height = self.loss_vp.rect
-        W, B = np.meshgrid(
-            np.linspace(*w_range, width),
-            np.linspace(b_range[1], b_range[0], height),
-            indexing="ij",
+        def field(top: int) -> tuple[int, int, int, int]:
+            return (_FIELD_X, top, _FIELD_W, _CELL_H)
+
+        self.fields = {
+            "beta0": NumberField(
+                cell("beta0"), beta0_init, lo=-1e6, hi=1e6, name="init β0"
+            ),
+            "beta1": NumberField(
+                cell("beta1"), beta1_init, lo=-1e6, hi=1e6, name="init β1"
+            ),
+            "steps": NumberField(
+                field(180), n_steps, integer=True, lo=1, hi=10_000,
+                name="number of steps",
+            ),
+            "lr": NumberField(
+                field(216), lr, lo=1e-12, hi=1e6, name="learning rate"
+            ),
+            "interval": NumberField(
+                field(258), interval, lo=0.01, hi=10.0, name="time interval"
+            ),
+        }
+        self.button = Button((_LEFT, 306, _RIGHT - _LEFT, 40), "Start")
+        self.error: str | None = None
+        self._enter(_State.READY)
+        self._rebuild()
+
+    # -- state -------------------------------------------------------------
+
+    def _enter(self, state: _State) -> None:
+        self.state, self.error = state, None
+        self.button.label = _BUTTON_LABEL[state]
+        editable = {
+            _State.READY: set(self.fields),
+            _State.PAUSED: {"interval"},
+        }.get(state, set())
+        for name, f in self.fields.items():
+            f.enabled = name in editable
+            if not f.enabled:
+                f.cancel()
+        if state is _State.READY:
+            self.step = 0
+        self.carry = 0.0
+
+    def _rebuild(self) -> None:
+        """Re-run gradient descent with the current settings."""
+        f = self.fields
+        self.history = run_gradient_descent(
+            self.x,
+            self.y,
+            lr=f["lr"].value,
+            n_steps=int(f["steps"].value),
+            beta0_init=f["beta0"].value,
+            beta1_init=f["beta1"].value,
         )
-        log_l = np.log10(mse_loss(W, B, x, y))
-        t = (log_l - log_l.min()) / max(np.ptp(log_l), 1e-12)
-        t = np.floor(t * 16) / 16
-        rgb = colormaps["Blues"](0.9 - 0.75 * t)[..., :3]
-        self.heatmap = pygame.surfarray.make_surface(
-            (rgb * 255).astype(np.uint8)
+        self.scene = Scene(
+            self.x, self.y, self.history, self.true_beta, self.fonts
         )
 
-    def _draw_data_panel(self, surface: pygame.Surface, step: int) -> None:
+    def _commit_focused(self) -> None:
+        for name, f in self.fields.items():
+            if f.focused:
+                self.error = f.commit()
+                if self.error is None and name != "interval":
+                    self._rebuild()
+
+    def _on_button(self) -> None:
+        if self.state is _State.RUNNING:
+            self._enter(_State.PAUSED)
+        elif self.state is _State.DONE:
+            self._enter(_State.READY)
+        else:
+            self._enter(_State.RUNNING)
+
+    # -- events --------------------------------------------------------------
+
+    def handle(self, event: pygame.event.Event) -> bool:
+        """Process one event; return False when the window should close."""
         import pygame
 
-        vp, h = self.data_vp, self.h
-        pygame.draw.rect(surface, PANEL, vp.rect)
-        draw_axes(
-            surface, vp, self.fonts, "Data and current fit", "x", "y",
-            grid=True,
-        )
-        surface.set_clip(pygame.Rect(vp.rect))
+        if event.type == pygame.QUIT:
+            return False
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._commit_focused()
+            if self.button.contains(event.pos):
+                self._on_button()
+            for f in self.fields.values():
+                if f.enabled and f.contains(event.pos):
+                    f.focus()
+            return True
+        if event.type != pygame.KEYDOWN:
+            return True
 
-        x0, x1 = vp.u_range
-        w, b = h.w[step], h.b[step]
-        dashed_line(
-            surface,
-            _OPTIMUM,
-            vp.to_px(x0, self.w_star * x0 + self.b_star),
-            vp.to_px(x1, self.w_star * x1 + self.b_star),
-        )
+        focused = next((f for f in self.fields.values() if f.focused), None)
+        if focused is not None:
+            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_TAB):
+                self._commit_focused()
+                return True
+            if event.key == pygame.K_ESCAPE:
+                focused.cancel()
+                return True
+            if focused.edit(event):
+                return True
+            self._commit_focused()  # any other key: commit, then act on it
 
-        # Fading trail of recent lines, then residuals of the current line.
-        overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-        for k, t in enumerate(range(max(0, step - 8), step)):
-            alpha = 25 + 12 * k
-            pygame.draw.line(
-                overlay,
-                (*_MODEL, alpha),
-                vp.to_px(x0, h.w[t] * x0 + h.b[t]),
-                vp.to_px(x1, h.w[t] * x1 + h.b[t]),
-                2,
+        n = self.history.n_steps
+        if event.key in (pygame.K_q, pygame.K_ESCAPE):
+            return False
+        if event.key == pygame.K_p:
+            if self.state is _State.RUNNING:
+                self._enter(_State.PAUSED)
+            elif self.state is _State.PAUSED:
+                self._enter(_State.RUNNING)
+        elif event.key == pygame.K_r:
+            self._enter(_State.READY)
+        elif event.key == pygame.K_RIGHT and self.state is _State.PAUSED:
+            self.step = min(self.step + 1, n)
+            if self.step == n:
+                self._enter(_State.DONE)
+        elif event.key == pygame.K_LEFT and self.state in (
+            _State.PAUSED,
+            _State.DONE,
+        ):
+            self.step = max(self.step - 1, 0)
+            if self.state is _State.DONE:
+                self._enter(_State.PAUSED)
+        return True
+
+    def update(self, dt: float) -> None:
+        """Advance the run by the time ``dt`` (seconds) since last frame."""
+        if self.state is not _State.RUNNING:
+            return
+        interval = self.fields["interval"].value
+        self.carry += dt
+        while self.carry >= interval and self.step < self.history.n_steps:
+            self.carry -= interval
+            self.step += 1
+        if self.step >= self.history.n_steps:
+            self._enter(_State.DONE)
+
+    # -- drawing -------------------------------------------------------------
+
+    def _message(self) -> tuple[str, tuple[int, int, int]]:
+        if self.error:
+            return self.error, ERROR
+        h = self.history
+        messages = {
+            _State.READY: "Set the initial β0 and β1, the number of steps "
+            "and the learning rate, then click Start.",
+            _State.RUNNING: "Running. Press p to pause.",
+            _State.PAUSED: "Paused. You can change the time interval; it "
+            "applies when you resume (p or Resume).",
+        }
+        if self.state is not _State.DONE:
+            return messages[self.state], TEXT
+        if h.diverged:
+            text = (
+                f"Diverged at step {h.n_steps}: the learning rate is too "
+                "large. Press r and lower it."
             )
-        for xi, yi in zip(self.x, self.y):
-            pygame.draw.line(
-                overlay,
-                (*_MODEL, 90),
-                vp.to_px(xi, yi),
-                vp.to_px(xi, w * xi + b),
-                1,
-            )
-        surface.blit(overlay, (0, 0))
-
-        pygame.draw.line(
-            surface, _MODEL, vp.to_px(x0, w * x0 + b),
-            vp.to_px(x1, w * x1 + b), 3,
+            return text, ERROR
+        text = (
+            f"Finished {h.n_steps} steps. The estimate converges to the "
+            "least-squares fit, which sits off the true line because the "
+            "data are noisy."
         )
-        for xi, yi in zip(self.x, self.y):
-            pygame.draw.circle(surface, _DATA, vp.to_px(xi, yi), 4)
-        surface.set_clip(None)
+        return text, TEXT
 
-    def _draw_loss_panel(self, surface: pygame.Surface, step: int) -> None:
+    def _draw_settings(self, surface: pygame.Surface) -> None:
         import pygame
 
-        vp, h = self.loss_vp, self.h
-        surface.blit(self.heatmap, vp.rect[:2])
-        draw_axes(
-            surface, vp, self.fonts, "MSE surface over (w, b)", "w (slope)",
-            "b (intercept)", grid=False,
-        )
-        surface.set_clip(pygame.Rect(vp.rect))
-
-        star = vp.to_px(self.w_star, self.b_star)
-        pygame.draw.circle(surface, _OPTIMUM, star, 7)
-        pygame.draw.circle(surface, BG, star, 7, 2)
-
-        path = [vp.to_px(h.w[t], h.b[t]) for t in range(step + 1)]
-        if len(path) > 1:
-            pygame.draw.lines(surface, _MODEL, False, path, 2)
-        for p in path[:-1]:
-            pygame.draw.circle(surface, _MODEL, p, 3)
-
-        # Preview of the next update, -lr * grad.
-        if step < h.n_steps:
-            tip = vp.to_px(
-                h.w[step] - h.lr * h.grad_w[step],
-                h.b[step] - h.lr * h.grad_b[step],
+        fonts, h, step = self.fonts, self.history, self.step
+        draw_text(surface, "Parameters", (_LEFT, 38), fonts.title)
+        for name, left in _COLS.items():
+            draw_text(
+                surface, name, (left + _CELL_W // 2, 72), fonts.small, MUTED,
+                "midbottom",
             )
-            pygame.draw.line(surface, TEXT, path[-1], tip, 2)
-            pygame.draw.circle(surface, TEXT, tip, 3)
+        current = {"beta0": h.beta0[step], "beta1": h.beta1[step]}
+        for i, row in enumerate(("beta0", "beta1")):
+            top = _ROWS[row]
+            mid = top + _CELL_H // 2
+            draw_text(
+                surface, f"β{i}", (_LEFT, mid), fonts.body, TEXT, "midleft"
+            )
+            for col, value in (
+                ("true", self.true_beta[i]),
+                ("current", current[row]),
+            ):
+                rect = pygame.Rect(_COLS[col], top, _CELL_W, _CELL_H)
+                draw_text(
+                    surface, f"{value:.4g}", (rect.right - 8, mid), fonts.small,
+                    TEXT, "midright",
+                )
 
-        pygame.draw.circle(surface, _MODEL, path[-1], 7)
-        pygame.draw.circle(surface, TEXT, path[-1], 7, 2)
-        surface.set_clip(None)
+        labels = (
+            ("number of steps", 180),
+            ("learning rate", 216),
+            ("time interval", 252),
+            ("between steps (s)", 270),
+        )
+        for text, top in labels:
+            draw_text(surface, text, (_LEFT, top + 6), fonts.small, MUTED)
+        for f in self.fields.values():
+            f.draw(surface, fonts.small)
 
-    def draw(
-        self, surface: pygame.Surface, step: int, steps_per_second: float
-    ) -> None:
-        """Render the full frame for ``step``."""
-        h = self.h
-        surface.fill(BG)
-        self._draw_data_panel(surface, step)
-        self._draw_loss_panel(surface, step)
+        hovered = self.button.contains(pygame.mouse.get_pos())
+        self.button.draw(surface, fonts.body, hovered)
 
-        grad_norm = float(np.hypot(h.grad_w[step], h.grad_b[step]))
+        grad = float(np.hypot(h.grad_beta0[step], h.grad_beta1[step]))
         stats = (
-            f"step {step:>4}/{h.n_steps}    lr {h.lr:g}    "
-            f"w {h.w[step]: .4f}    b {h.b[step]: .4f}    "
-            f"MSE {h.loss[step]:.4f}    |grad| {grad_norm:.4f}"
+            f"step {step} / {h.n_steps}",
+            f"RSS {h.loss[step]:.6g}",
+            f"|grad| {grad:.4g}",
         )
-        draw_text(surface, stats, (80, 652), self.fonts.body)
+        for i, text in enumerate(stats):
+            draw_text(surface, text, (_LEFT, 362 + 24 * i), fonts.body)
+
+        message, color = self._message()
+        for i, line in enumerate(
+            wrap_text(message, fonts.small, _RIGHT - _LEFT)
+        ):
+            draw_text(surface, line, (_LEFT, 444 + 18 * i), fonts.small, color)
+
         legend = (
-            "orange: current model     pink: least-squares minimum     "
-            "white arrow: next step  -lr * grad"
+            (ESTIMATE, "estimate (line, path, RSS)"),
+            (TRUE, "true line / true β"),
+            (MINIMUM, "x: RSS minimum (least squares)"),
+            (TEXT, "arrow: next step, -lr * grad"),
         )
-        draw_text(surface, legend, (80, 680), self.fonts.small, MUTED)
-        keys = (
-            f"space pause  |  <- -> step  |  up/down speed "
-            f"({steps_per_second:g}/s)  |  r restart  |  q quit"
-        )
-        draw_text(
-            surface, keys, (WINDOW[0] - 40, 680), self.fonts.small, MUTED,
-            "topright",
-        )
+        for i, (color, text) in enumerate(legend):
+            top = 566 + 18 * i
+            pygame.draw.rect(surface, color, (_LEFT, top + 4, 10, 10))
+            draw_text(surface, text, (_LEFT + 16, top), fonts.small, MUTED)
+        keys = ("p pause / resume   r reset   q quit",
+                "left / right: step while paused")
+        for i, text in enumerate(keys):
+            draw_text(surface, text, (_LEFT, 656 + 18 * i), fonts.small, MUTED)
+
+    def draw(self, surface: pygame.Surface) -> None:
+        """Render the whole window."""
+        surface.fill(BG)
+        self.scene.draw(surface, self.step)
+        self._draw_settings(surface)
 
 
 def animate(
     x: FloatArray,
     y: FloatArray,
-    history: GDHistory,
-    steps_per_second: float = 8.0,
+    true_beta: tuple[float, float],
+    beta0_init: float = 4.0,
+    beta1_init: float = -2.0,
+    n_steps: int = 100,
+    lr: float = 0.001,
+    interval: float = 0.1,
 ) -> None:
-    """Play the gradient-descent run in a pygame-ce window.
+    """Open the gradient-descent window and run its event loop.
 
     Parameters
     ----------
     x, y : FloatArray
         Data of shape ``(n,)``.
-    history : GDHistory
-        Output of :func:`~mlcv.gradient_descent.run_gradient_descent`.
-    steps_per_second : float
-        Initial playback speed.
-
-    Notes
-    -----
-    Keys: space pauses/resumes, left/right step one update while paused,
-    up/down change speed, r restarts, q or Esc quits.
+    true_beta : tuple of float
+        ``(beta0, beta1)`` of the line the data was drawn from.
+    beta0_init, beta1_init : float
+        Starting intercept and slope; editable in the window before Start.
+    n_steps : int
+        Number of gradient-descent updates.
+    lr : float
+        Learning rate.
+    interval : float
+        Seconds between drawn steps.
     """
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     import pygame
@@ -216,45 +353,18 @@ def animate(
     pygame.init()
     try:
         screen = pygame.display.set_mode(WINDOW)
-        pygame.display.set_caption("mlcv - gradient descent")
-        scene = _Scene(x, y, history)
+        pygame.display.set_caption("mlcv gd: gradient descent")
+        app = _App(
+            x, y, true_beta, beta0_init, beta1_init, n_steps, lr, interval
+        )
         clock = pygame.time.Clock()
-
-        step, playing, carry = 0, True, 0.0
-        speed = steps_per_second
         running = True
         while running:
             dt = clock.tick(60) / 1000.0
             for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    running = False
-                elif event.type == pygame.KEYDOWN:
-                    if event.key in (pygame.K_ESCAPE, pygame.K_q):
-                        running = False
-                    elif event.key == pygame.K_SPACE:
-                        if step == history.n_steps:
-                            step = 0
-                        playing = not playing
-                    elif event.key == pygame.K_r:
-                        step, playing, carry = 0, True, 0.0
-                    elif event.key == pygame.K_RIGHT:
-                        step, playing = min(step + 1, history.n_steps), False
-                    elif event.key == pygame.K_LEFT:
-                        step, playing = max(step - 1, 0), False
-                    elif event.key == pygame.K_UP:
-                        speed = min(speed * 1.5, 240.0)
-                    elif event.key == pygame.K_DOWN:
-                        speed = max(speed / 1.5, 0.5)
-
-            if playing:
-                carry += dt * speed
-                advance = int(carry)
-                carry -= advance
-                step = min(step + advance, history.n_steps)
-                if step == history.n_steps:
-                    playing = False
-
-            scene.draw(screen, step, speed)
+                running = app.handle(event) and running
+            app.update(dt)
+            app.draw(screen)
             pygame.display.flip()
     finally:
         pygame.quit()

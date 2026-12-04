@@ -4,7 +4,9 @@ __pycache__/
 # Tmp
 .tmp/
 
-# Virtual envs
-
+# Virtual envs and secrets
 .venv/
-.env/
+.env
+
+# Claude Code: personal, per-machine settings
+.claude/settings.local.json

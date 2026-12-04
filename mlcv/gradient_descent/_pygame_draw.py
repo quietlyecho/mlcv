@@ -26,6 +26,7 @@ PANEL: Color = (34, 37, 44)
 GRID: Color = (52, 56, 66)
 MUTED: Color = (150, 156, 168)
 TEXT: Color = (228, 231, 236)
+ERROR: Color = (240, 96, 96)
 COORD_LIMIT = 10_000  # clamp pixel coords so huge values can't overflow
 
 
@@ -45,7 +46,7 @@ class Fonts:
         return cls(
             body=pygame.font.Font(None, 24),
             small=pygame.font.Font(None, 20),
-            title=pygame.font.Font(None, 32),
+            title=pygame.font.Font(None, 28),
         )
 
 
@@ -87,6 +88,71 @@ def padded(
     return lo - margin, hi + margin
 
 
+# Same candidates as matplotlib's MaxNLocator default.
+_TICK_STEPS = (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10)
+
+
+def nice_ticks(
+    lo: float, hi: float, max_intervals: int = 6
+) -> NDArray[np.float64]:
+    """Round tick positions inside ``[lo, hi]``.
+
+    Parameters
+    ----------
+    lo, hi : float
+        Axis limits.
+    max_intervals : int
+        Upper bound on the number of gaps between ticks.
+
+    Returns
+    -------
+    NDArray[np.float64]
+        Multiples of the smallest "nice" step (one of ``_TICK_STEPS`` times
+        a power of ten) that gives at most ``max_intervals`` gaps.
+    """
+    if not hi > lo:
+        return np.array([lo])
+    raw = (hi - lo) / max_intervals
+    magnitude = 10.0 ** np.floor(np.log10(raw))
+    step = next(m * magnitude for m in _TICK_STEPS if m * magnitude >= raw)
+    k = np.arange(np.ceil(lo / step), np.floor(hi / step) + 1)
+    # Multiplying integers by the step (rather than accumulating it) keeps
+    # labels clean; "+ 0.0" turns -0.0 into 0.0.
+    return k * step + 0.0
+
+
+# ColorBrewer "Blues", the same anchors as matplotlib's Blues colormap.
+_BLUES = np.array(
+    [
+        [int(h[i : i + 2], 16) for i in (0, 2, 4)]
+        for h in (
+            "f7fbff", "deebf7", "c6dbef", "9ecae1", "6baed6",
+            "4292c6", "2171b5", "08519c", "08306b",
+        )
+    ],
+    dtype=float,
+)
+
+
+def blues(t: NDArray[np.float64]) -> NDArray[np.uint8]:
+    """Sequential blue colormap: 0 is near-white, 1 is dark navy.
+
+    Parameters
+    ----------
+    t : NDArray[np.float64]
+        Values in ``[0, 1]`` of any shape; values outside are clipped.
+
+    Returns
+    -------
+    NDArray[np.uint8]
+        RGB colours with shape ``t.shape + (3,)``.
+    """
+    t = np.clip(t, 0.0, 1.0)
+    anchors = np.linspace(0.0, 1.0, len(_BLUES))
+    rgb = [np.interp(t, anchors, _BLUES[:, c]) for c in range(3)]
+    return np.stack(rgb, axis=-1).round().astype(np.uint8)
+
+
 def draw_text(
     surface: pygame.Surface,
     text: str,
@@ -101,6 +167,41 @@ def draw_text(
     surface.blit(img, img.get_rect(**{anchor: pos}))
 
 
+def wrap_text(text: str, font: pygame.font.Font, width: int) -> list[str]:
+    """Split ``text`` into lines no wider than ``width`` pixels.
+
+    Parameters
+    ----------
+    text : str
+        Text to wrap; it is split on spaces only.
+    font : pygame.font.Font
+        Font used to measure the text.
+    width : int
+        Maximum line width in pixels.
+
+    Returns
+    -------
+    list of str
+        The lines, in order.
+    """
+    lines: list[str] = []
+    for word in text.split():
+        if lines and font.size(f"{lines[-1]} {word}")[0] <= width:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def _log_ticks(lo: float, hi: float) -> list[tuple[float, str]]:
+    """Ticks for an axis whose data are ``log10`` values."""
+    powers = np.arange(np.ceil(lo), np.floor(hi) + 1)
+    if len(powers) < 2:
+        return [(v, f"{10.0**v:.3g}") for v in nice_ticks(lo, hi, 4)]
+    stride = int(np.ceil(len(powers) / 6))
+    return [(v, f"{10.0**v:g}") for v in powers[::stride]]
+
+
 def draw_axes(
     surface: pygame.Surface,
     vp: Viewport,
@@ -109,6 +210,7 @@ def draw_axes(
     xlabel: str,
     ylabel: str,
     grid: bool,
+    log_v: bool = False,
 ) -> None:
     """Draw the frame, ticks, optional grid lines, title and axis labels.
 
@@ -124,16 +226,15 @@ def draw_axes(
         Panel title and axis labels.
     grid : bool
         Whether to draw grid lines at the ticks.
+    log_v : bool
+        If True, the vertical data are ``log10`` values: ticks go at powers
+        of ten and are labelled with the original values.
     """
     import pygame
-    from matplotlib.ticker import MaxNLocator
 
     left, top, width, height = vp.rect
     rect = pygame.Rect(vp.rect)
-    locator = MaxNLocator(nbins=6)
-    for u in locator.tick_values(*vp.u_range):
-        if not vp.u_range[0] <= u <= vp.u_range[1]:
-            continue
+    for u in nice_ticks(*vp.u_range):
         px, _ = vp.to_px(u, vp.v_range[0])
         if grid:
             pygame.draw.line(surface, GRID, (px, top), (px, rect.bottom))
@@ -141,28 +242,31 @@ def draw_axes(
             surface, f"{u:g}", (px, rect.bottom + 6), fonts.small, MUTED,
             "midtop",
         )
-    for v in locator.tick_values(*vp.v_range):
-        if not vp.v_range[0] <= v <= vp.v_range[1]:
-            continue
+    v_ticks = (
+        _log_ticks(*vp.v_range)
+        if log_v
+        else [(v, f"{v:g}") for v in nice_ticks(*vp.v_range)]
+    )
+    widest = 0
+    for v, text in v_ticks:
         _, py = vp.to_px(vp.u_range[0], v)
         if grid:
             pygame.draw.line(surface, GRID, (left, py), (rect.right, py))
-        draw_text(
-            surface, f"{v:g}", (left - 8, py), fonts.small, MUTED,
-            "midright",
-        )
+        draw_text(surface, text, (left - 8, py), fonts.small, MUTED, "midright")
+        widest = max(widest, fonts.small.size(text)[0])
     pygame.draw.rect(surface, GRID, rect, width=1)
     draw_text(
-        surface, title, (left + width // 2, top - 34), fonts.title, TEXT,
+        surface, title, (left + width // 2, top - 32), fonts.title, TEXT,
         "midtop",
     )
     draw_text(
-        surface, xlabel, (left + width // 2, rect.bottom + 28), fonts.body,
+        surface, xlabel, (left + width // 2, rect.bottom + 26), fonts.body,
         MUTED, "midtop",
     )
     label = pygame.transform.rotate(fonts.body.render(ylabel, True, MUTED), 90)
     surface.blit(
-        label, label.get_rect(midright=(left - 44, top + height // 2))
+        label,
+        label.get_rect(midright=(left - 14 - widest, top + height // 2)),
     )
 
 
