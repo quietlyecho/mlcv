@@ -7,6 +7,7 @@ import argparse
 from mlcv.gradient_descent.animation import animate
 from mlcv.gradient_descent.core import make_data
 
+SUMMARY = "Gradient descent on a simple linear regression"
 DESCRIPTION = (
     "Gradient descent fitting y = beta1 * x + beta0 to noisy data by "
     "minimising the residual sum of squares (RSS)."
