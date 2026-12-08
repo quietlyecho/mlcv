@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 from types import ModuleType
 
-from mlcv.gradient_descent import cli as gradient_descent_cli
+from mlcv.gradient_descent import cli as gd_cli
 
 # One row per concept: subcommand, its aliases, and a module that provides
 # SUMMARY, DESCRIPTION, add_arguments(parser) and run(args).
 _CONCEPTS: list[tuple[str, list[str], ModuleType]] = [
-    ("gd", ["gradient-descent"], gradient_descent_cli),
+    ("gd", ["gradient-descent"], gd_cli),
 ]
 
 
@@ -34,8 +34,10 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="mlcv",
         usage="%(prog)s [-h] <concept> [options]",
-        description="Machine Learning Concept Visualizer: interactive "
-        "animations of ML concepts.\n\n" + _concept_list(),
+        description=(
+            "Machine Learning Concept Visualizer: interactive "
+            "animations of ML concepts.\n\n" + _concept_list()
+        ),
         epilog="See 'mlcv <concept> --help' for a concept's options.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -44,6 +46,7 @@ def main(argv: list[str] | None = None) -> None:
         metavar="<concept>", required=True, help=argparse.SUPPRESS
     )
     for name, aliases, concept in _CONCEPTS:
+        # Each subcommand for a concept
         sub = subparsers.add_parser(
             name,
             aliases=aliases,
