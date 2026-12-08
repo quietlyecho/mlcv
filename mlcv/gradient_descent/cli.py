@@ -22,6 +22,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser : argparse.ArgumentParser
         The ``gd`` subcommand's parser.
     """
+    # Argument group `start`
     start = parser.add_argument_group(
         "starting settings (also editable in the window before Start)"
     )
@@ -34,11 +35,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     start.add_argument(
         "--steps", type=int, default=100, help="number of updates"
     )
-    start.add_argument("--lr", type=float, default=0.001, help="learning rate")
+    start.add_argument(
+        "--lr", type=float, default=0.001, help="learning rate"
+    )
     start.add_argument(
         "--interval", type=float, default=0.1,
         help="seconds between steps (also editable while paused)",
     )
+
+    # Argument group related to ground truth (data, true params)
     data = parser.add_argument_group("data")
     data.add_argument(
         "--true-beta0", type=float, default=-1.0, help="true intercept"
@@ -46,11 +51,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     data.add_argument(
         "--true-beta1", type=float, default=2.0, help="true slope"
     )
-    data.add_argument("--n", type=int, default=50, help="data points")
+    data.add_argument(
+        "--n", type=int, default=50, help="number of data points"
+    )
     data.add_argument(
         "--noise", type=float, default=1.0, help="noise standard deviation"
     )
-    data.add_argument("--seed", type=int, default=0, help="random seed")
+    data.add_argument(
+        "--seed", type=int, default=0, help="random seed"
+    )
 
 
 def run(args: argparse.Namespace) -> None:
