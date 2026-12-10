@@ -64,7 +64,7 @@ def make_data(
     Parameters
     ----------
     n : int
-        Number of points.
+        Number of data points.
     beta0, beta1 : float
         Intercept and slope of the true line.
     noise : float
@@ -80,7 +80,8 @@ def make_data(
         Arrays of shape ``(n,)``.
     """
     rng = np.random.default_rng(seed)
-    x = rng.uniform(*x_range, size=n)
+    lo, hi = x_range
+    x = rng.uniform(lo, hi, size=n)
     y = beta1 * x + beta0 + rng.normal(0.0, noise, size=n)
     return x, y
 
