@@ -252,7 +252,7 @@ class _App:
                 surface, name, (left + _CELL_W // 2, 72), fonts.small, MUTED,
                 "midbottom",
             )
-        current = {"beta0": h.beta0[step], "beta1": h.beta1[step]}
+        current = {"beta0": h.beta[0, step], "beta1": h.beta[1, step]}
         for i, row in enumerate(("beta0", "beta1")):
             top = _ROWS[row]
             mid = top + _CELL_H // 2
@@ -283,10 +283,10 @@ class _App:
         hovered = self.button.contains(pygame.mouse.get_pos())
         self.button.draw(surface, fonts.body, hovered)
 
-        grad = float(np.hypot(h.grad_beta0[step], h.grad_beta1[step]))
+        grad = np.linalg.norm(h.grad[:, [step]]).item()
         stats = (
             f"step {step} / {h.n_steps}",
-            f"RSS {h.loss[step]:.6g}",
+            f"RSS {h.loss[0, step]:.6g}",
             f"|grad| {grad:.4g}",
         )
         for i, text in enumerate(stats):
@@ -335,7 +335,7 @@ def animate(
     Parameters
     ----------
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
     true_beta : tuple of float
         ``(beta0, beta1)`` of the line the data was drawn from.
     beta0_init, beta1_init : float

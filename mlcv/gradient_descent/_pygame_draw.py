@@ -9,6 +9,7 @@ not require pygame-ce; only drawing does.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -92,9 +93,7 @@ def padded(
 _TICK_STEPS = (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10)
 
 
-def nice_ticks(
-    lo: float, hi: float, max_intervals: int = 6
-) -> NDArray[np.float64]:
+def nice_ticks(lo: float, hi: float, max_intervals: int = 6) -> list[float]:
     """Round tick positions inside ``[lo, hi]``.
 
     Parameters
@@ -106,19 +105,19 @@ def nice_ticks(
 
     Returns
     -------
-    NDArray[np.float64]
+    list of float
         Multiples of the smallest "nice" step (one of ``_TICK_STEPS`` times
         a power of ten) that gives at most ``max_intervals`` gaps.
     """
     if not hi > lo:
-        return np.array([lo])
+        return [lo]
     raw = (hi - lo) / max_intervals
-    magnitude = 10.0 ** np.floor(np.log10(raw))
+    magnitude = 10.0 ** math.floor(math.log10(raw))
     step = next(m * magnitude for m in _TICK_STEPS if m * magnitude >= raw)
-    k = np.arange(np.ceil(lo / step), np.floor(hi / step) + 1)
+    ks = range(math.ceil(lo / step), math.floor(hi / step) + 1)
     # Multiplying integers by the step (rather than accumulating it) keeps
     # labels clean; "+ 0.0" turns -0.0 into 0.0.
-    return k * step + 0.0
+    return [k * step + 0.0 for k in ks]
 
 
 # ColorBrewer "Blues", the same anchors as matplotlib's Blues colormap.
@@ -148,6 +147,7 @@ def blues(t: NDArray[np.float64]) -> NDArray[np.uint8]:
         RGB colours with shape ``t.shape + (3,)``.
     """
     t = np.clip(t, 0.0, 1.0)
+    # np.interp only takes 1-D lookup tables, hence 1-D anchors here.
     anchors = np.linspace(0.0, 1.0, len(_BLUES))
     rgb = [np.interp(t, anchors, _BLUES[:, c]) for c in range(3)]
     return np.stack(rgb, axis=-1).round().astype(np.uint8)
@@ -195,10 +195,10 @@ def wrap_text(text: str, font: pygame.font.Font, width: int) -> list[str]:
 
 def _log_ticks(lo: float, hi: float) -> list[tuple[float, str]]:
     """Ticks for an axis whose data are ``log10`` values."""
-    powers = np.arange(np.ceil(lo), np.floor(hi) + 1)
+    powers = [float(p) for p in range(math.ceil(lo), math.floor(hi) + 1)]
     if len(powers) < 2:
         return [(v, f"{10.0**v:.3g}") for v in nice_ticks(lo, hi, 4)]
-    stride = int(np.ceil(len(powers) / 6))
+    stride = math.ceil(len(powers) / 6)
     return [(v, f"{10.0**v:g}") for v in powers[::stride]]
 
 
@@ -281,12 +281,14 @@ def dashed_line(
     """Draw a dashed line from ``start`` to ``end`` (pygame has none)."""
     import pygame
 
-    p0, p1 = np.array(start, float), np.array(end, float)
-    length = float(np.hypot(*(p1 - p0)))
+    (x0, y0), (x1, y1) = start, end
+    length = math.hypot(x1 - x0, y1 - y0)
     if length == 0:
         return
-    direction = (p1 - p0) / length
-    for s in np.arange(0.0, length, 2 * dash):
-        a = p0 + direction * s
-        b = p0 + direction * min(s + dash, length)
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length  # unit direction
+    for i in range(math.ceil(length / (2 * dash))):
+        s = i * 2 * dash
+        e = min(s + dash, length)
+        a = (x0 + ux * s, y0 + uy * s)
+        b = (x0 + ux * e, y0 + uy * e)
         pygame.draw.line(surface, color, a, b, width)

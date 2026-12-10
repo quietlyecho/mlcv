@@ -1,8 +1,13 @@
-"""Data, loss and the gradient-descent loop for simple linear regression.
+r"""Data, loss and the gradient-descent loop for simple linear regression.
 
-The model is ``y_hat = beta1 * x + beta0`` and the loss is the residual sum
-of squares (RSS). Everything here is plain NumPy; the animation only reads
-its output.
+The model is ``y_hat = beta1 * x + beta0``, or in matrix form
+``y_hat = X beta`` with the design matrix ``X = [1, x]`` and
+``beta = (beta0, beta1)^T``. The loss is the residual sum of squares (RSS).
+Everything here is plain NumPy; the animation only reads its output.
+
+Shapes: every array is 2-D, vectors included. Data ``x`` and ``y`` are
+column vectors ``(n, 1)``; one ``beta`` is a column ``(2, 1)``, and several
+are columns side by side, ``(2, g)``.
 """
 
 from __future__ import annotations
@@ -21,34 +26,42 @@ _DIVERGENCE_FACTOR = 1e6
 
 @dataclass(frozen=True)
 class GDHistory:
-    """Trajectory of a gradient-descent run.
+    """Trajectory of a gradient-descent run; column ``t`` is step ``t``.
 
     Attributes
     ----------
-    beta0, beta1 : FloatArray
-        Intercept and slope at steps ``0, 1, ..., n_steps``.
+    beta : FloatArray
+        Shape ``(2, n_steps + 1)``: ``beta0`` (row 0) and ``beta1`` (row 1)
+        at steps ``0, 1, ..., n_steps``.
+    grad : FloatArray
+        Shape ``(2, n_steps + 1)``: the RSS gradient at each step.
     loss : FloatArray
-        RSS at each step.
-    grad_beta0, grad_beta1 : FloatArray
-        Gradient components evaluated at each step.
+        Shape ``(1, n_steps + 1)``: the RSS at each step.
     lr : float
         Learning rate used for the run.
     diverged : bool
         True if the run was cut short because the loss blew up.
     """
 
-    beta0: FloatArray
-    beta1: FloatArray
+    beta: FloatArray
+    grad: FloatArray
     loss: FloatArray
-    grad_beta0: FloatArray
-    grad_beta1: FloatArray
     lr: float
     diverged: bool = False
 
     @property
     def n_steps(self) -> int:
         """Number of update steps actually taken."""
-        return len(self.beta0) - 1
+        return self.beta.shape[1] - 1
+
+
+def _check_data(x: FloatArray, y: FloatArray) -> None:
+    n = x.shape[0]
+    assert x.shape == (n, 1) and y.shape == (n, 1), (x.shape, y.shape)
+
+
+def _check_betas(betas: FloatArray) -> None:
+    assert betas.ndim == 2 and betas.shape[0] == 2, betas.shape
 
 
 def make_data(
@@ -77,83 +90,86 @@ def make_data(
     Returns
     -------
     x, y : FloatArray
-        Arrays of shape ``(n,)``.
+        Column vectors of shape ``(n, 1)``.
     """
     rng = np.random.default_rng(seed)
     lo, hi = x_range
-    x = rng.uniform(lo, hi, size=n)
-    y = beta1 * x + beta0 + rng.normal(0.0, noise, size=n)
+    x = rng.uniform(lo, hi, size=(n, 1))
+    y = beta1 * x + beta0 + rng.normal(0.0, noise, size=(n, 1))
     return x, y
 
 
-def rss_loss(
-    beta0: float | FloatArray,
-    beta1: float | FloatArray,
-    x: FloatArray,
-    y: FloatArray,
-) -> FloatArray:
-    """Residual sum of squares of the line ``beta1 * x + beta0``.
+def design_matrix(x: FloatArray) -> FloatArray:
+    """Design matrix ``X = [1, x]`` of shape ``(n, 2)``.
 
-    ``beta0`` and ``beta1`` may be scalars or broadcastable arrays, so the
-    whole loss surface can be evaluated on a grid in one call.
+    Column 0 multiplies ``beta0`` (the intercept), column 1 ``beta1``.
+    """
+    return np.hstack([np.ones_like(x), x])
+
+
+def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
+    r"""Residual sum of squares of the line for each column of ``betas``.
 
     Parameters
     ----------
-    beta0, beta1 : float or FloatArray
-        Intercept(s) and slope(s).
+    betas : FloatArray
+        Shape ``(2, g)``: each column is one ``(beta0, beta1)``. Pass
+        ``(2, 1)`` for a single line, or a whole grid at once.
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
 
     Returns
     -------
     FloatArray
-        Loss with the broadcast shape of ``beta0`` and ``beta1``.
+        Shape ``(1, g)``: the RSS of each column.
 
     Notes
     -----
-    Expanding ``sum((beta1 x + beta0 - y)^2)`` gives ``n`` times
-
     .. math::
 
-        \\beta_1^2 \\overline{x^2} + 2\\beta_0\\beta_1\\bar{x} + \\beta_0^2
-        - 2\\beta_1\\overline{xy} - 2\\beta_0\\bar{y} + \\overline{y^2},
+        \mathrm{RSS}(\beta) = \lVert X\beta - y \rVert^2
+        = \beta^\top G \beta - 2 c^\top \beta + y^\top y,
+        \qquad G = X^\top X, \; c = X^\top y.
 
-    which needs only five sample moments and no ``(grid, n)`` temporary.
+    ``G`` and ``c`` cost ``O(n)`` once; each ``beta`` then costs ``O(1)``,
+    with no ``(g, n)`` temporary.
     """
-    b0 = np.asarray(beta0, dtype=float)
-    b1 = np.asarray(beta1, dtype=float)
-    m_x, m_y = x.mean(), y.mean()
-    m_xx, m_xy, m_yy = (x * x).mean(), (x * y).mean(), (y * y).mean()
-    return len(x) * (
-        b1 * b1 * m_xx
-        + 2.0 * b0 * b1 * m_x
-        + b0 * b0
-        - 2.0 * b1 * m_xy
-        - 2.0 * b0 * m_y
-        + m_yy
-    )
+    _check_data(x, y)
+    _check_betas(betas)
+    X = design_matrix(x)
+    G, c = X.T @ X, X.T @ y
+    # beta^T G beta for every column at once: column-wise sum of B * (G B).
+    quad = np.sum(betas * (G @ betas), axis=0, keepdims=True)
+    return quad - 2.0 * (c.T @ betas) + y.T @ y
 
 
-def rss_gradient(
-    beta0: float, beta1: float, x: FloatArray, y: FloatArray
-) -> tuple[float, float]:
-    """Gradient of the RSS with respect to ``(beta0, beta1)``.
+def rss_gradient(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
+    r"""Gradient of the RSS with respect to ``(beta0, beta1)``.
 
     Parameters
     ----------
-    beta0, beta1 : float
-        Current intercept and slope.
+    betas : FloatArray
+        Shape ``(2, g)``: each column is one ``(beta0, beta1)``.
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
 
     Returns
     -------
-    tuple of float
-        ``(dL/dbeta0, dL/dbeta1) = (2 sum(r), 2 sum(r x))`` with residual
-        ``r = beta1 x + beta0 - y``.
+    FloatArray
+        Shape ``(2, g)``: the gradient at each column.
+
+    Notes
+    -----
+    .. math::
+
+        \nabla \mathrm{RSS}(\beta) = 2 X^\top (X\beta - y)
+        = 2 (G\beta - c).
     """
-    r = beta1 * x + beta0 - y
-    return float(2.0 * np.sum(r)), float(2.0 * np.sum(r * x))
+    _check_data(x, y)
+    _check_betas(betas)
+    X = design_matrix(x)
+    G, c = X.T @ X, X.T @ y
+    return 2.0 * (G @ betas - c)
 
 
 def run_gradient_descent(
@@ -169,7 +185,7 @@ def run_gradient_descent(
     Parameters
     ----------
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
     lr : float
         Learning rate (step size).
     n_steps : int
@@ -186,53 +202,56 @@ def run_gradient_descent(
 
     Notes
     -----
-    The RSS gradient grows with the number of points ``n``, so a stable
-    learning rate shrinks like ``1 / n``.
+    The update is ``beta <- beta - lr * grad``. The RSS gradient grows with
+    the number of points ``n``, so a stable learning rate shrinks like
+    ``1 / n``.
     """
-    beta0 = np.empty(n_steps + 1)
-    beta1 = np.empty(n_steps + 1)
-    loss = np.empty(n_steps + 1)
-    grad0 = np.empty(n_steps + 1)
-    grad1 = np.empty(n_steps + 1)
-    beta0[0], beta1[0] = beta0_init, beta1_init
+    beta = np.empty((2, n_steps + 1))
+    grad = np.empty((2, n_steps + 1))
+    loss = np.empty((1, n_steps + 1))
+    beta[:, [0]] = [[beta0_init], [beta1_init]]
     end, diverged = n_steps + 1, False
 
     for t in range(n_steps + 1):
-        loss[t] = rss_loss(beta0[t], beta1[t], x, y)
-        grad0[t], grad1[t] = rss_gradient(beta0[t], beta1[t], x, y)
-        if t > 0 and loss[t] > _DIVERGENCE_FACTOR * max(loss[0], 1.0):
+        b = beta[:, [t]]  # (2, 1)
+        loss[:, [t]] = rss_loss(b, x, y)
+        grad[:, [t]] = rss_gradient(b, x, y)
+        if t > 0 and loss[0, t] > _DIVERGENCE_FACTOR * max(loss[0, 0], 1.0):
             end, diverged = t + 1, True
             break
         if t < n_steps:
-            beta0[t + 1] = beta0[t] - lr * grad0[t]
-            beta1[t + 1] = beta1[t] - lr * grad1[t]
+            beta[:, [t + 1]] = b - lr * grad[:, [t]]
 
     return GDHistory(
-        beta0=beta0[:end],
-        beta1=beta1[:end],
-        loss=loss[:end],
-        grad_beta0=grad0[:end],
-        grad_beta1=grad1[:end],
+        beta=beta[:, :end],
+        grad=grad[:, :end],
+        loss=loss[:, :end],
         lr=lr,
         diverged=diverged,
     )
 
 
-def least_squares_fit(x: FloatArray, y: FloatArray) -> tuple[float, float]:
-    """Closed-form least-squares ``(beta0, beta1)``, the RSS minimiser.
+def least_squares_fit(x: FloatArray, y: FloatArray) -> FloatArray:
+    r"""Closed-form least-squares ``beta``, the RSS minimiser.
 
     Parameters
     ----------
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
 
     Returns
     -------
-    tuple of float
-        ``(beta0*, beta1*)``: intercept, then slope.
+    FloatArray
+        Shape ``(2, 1)``: ``(beta0*, beta1*)``.
+
+    Notes
+    -----
+    Solves the normal equations :math:`X^\top X \beta = X^\top y` without
+    forming an inverse.
     """
-    slope, intercept = np.polyfit(x, y, deg=1)
-    return float(intercept), float(slope)
+    _check_data(x, y)
+    X = design_matrix(x)
+    return np.linalg.solve(X.T @ X, X.T @ y)
 
 
 def loss_window(
@@ -243,7 +262,7 @@ def loss_window(
     Parameters
     ----------
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
     history : GDHistory
         Output of :func:`run_gradient_descent`.
     pad : float
@@ -259,10 +278,10 @@ def loss_window(
     A square window plotted with equal aspect keeps the geometry honest:
     each gradient step is then visibly perpendicular to the contour lines.
     """
-    b0_star, b1_star = least_squares_fit(x, y)
-    b0s = np.append(history.beta0, b0_star)
-    b1s = np.append(history.beta1, b1_star)
-    b0_mid = 0.5 * (b0s.min() + b0s.max())
-    b1_mid = 0.5 * (b1s.min() + b1s.max())
-    half = 0.5 * max(np.ptp(b0s), np.ptp(b1s), 1.0) * (1.0 + 2.0 * pad)
+    betas = np.hstack([history.beta, least_squares_fit(x, y)])  # (2, T + 2)
+    lo = betas.min(axis=1, keepdims=True)  # (2, 1)
+    hi = betas.max(axis=1, keepdims=True)
+    mid = 0.5 * (lo + hi)
+    half = 0.5 * max((hi - lo).max().item(), 1.0) * (1.0 + 2.0 * pad)
+    b0_mid, b1_mid = mid[0, 0].item(), mid[1, 0].item()
     return (b0_mid - half, b0_mid + half), (b1_mid - half, b1_mid + half)

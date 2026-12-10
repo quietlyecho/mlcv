@@ -51,7 +51,7 @@ class Scene:
     Parameters
     ----------
     x, y : FloatArray
-        Data of shape ``(n,)``.
+        Data of shape ``(n, 1)``.
     history : GDHistory
         The run to show.
     true_beta : tuple of float
@@ -70,17 +70,19 @@ class Scene:
     ) -> None:
         import pygame
 
-        self.x, self.y, self.h = x, y, history
+        self.h = history
         self.true_beta = true_beta
         self.fonts = fonts
-        self.b0_star, self.b1_star = least_squares_fit(x, y)
-        self.rss_star = float(rss_loss(self.b0_star, self.b1_star, x, y))
+        # (x, y) pairs as plain floats, for drawing.
+        self.points: list[list[float]] = np.hstack([x, y]).tolist()
+        self.beta_star = least_squares_fit(x, y)  # (2, 1)
+        self.rss_star = rss_loss(self.beta_star, x, y).item()
 
         self.data_vp = Viewport(_DATA_RECT, padded(x), padded(y))
         b0_range, b1_range = loss_window(x, y, history)
         self.contour_vp = Viewport(_CONTOUR_RECT, b0_range, b1_range)
 
-        log_loss = np.log10(np.maximum(history.loss, 1e-12))
+        log_loss = np.log10(np.maximum(history.loss, 1e-12))  # (1, T + 1)
         lo = min(log_loss.min(), np.log10(max(self.rss_star, 1e-12)))
         hi = max(log_loss.max(), lo + 0.5)
         margin = 0.05 * (hi - lo)
@@ -93,13 +95,17 @@ class Scene:
 
         # Banded heatmap of log-RSS: low loss is dark (a deep valley), high
         # loss is pale, and the bands read as contour lines.
+        # One pixel per grid point: rows of the image run along beta0 (left
+        # to right), columns along beta1 (top to bottom, so high first).
         _, _, width, height = _CONTOUR_RECT
-        B0, B1 = np.meshgrid(
-            np.linspace(*b0_range, width),
-            np.linspace(b1_range[1], b1_range[0], height),
-            indexing="ij",
+        b0_col = np.linspace(*b0_range, width).reshape(width, 1)
+        b1_row = np.linspace(b1_range[1], b1_range[0], height).reshape(
+            1, height
         )
-        log_l = np.log10(np.maximum(rss_loss(B0, B1, x, y), 1e-12))
+        B0, B1 = np.broadcast_arrays(b0_col, b1_row)  # (width, height)
+        betas = np.vstack([B0.reshape(1, -1), B1.reshape(1, -1)])  # (2, g)
+        grid_loss = rss_loss(betas, x, y).reshape(width, height)
+        log_l = np.log10(np.maximum(grid_loss, 1e-12))
         t = (log_l - log_l.min()) / max(np.ptp(log_l), 1e-12)
         t = np.floor(t * 16) / 16
         self.heatmap = pygame.surfarray.make_surface(blues(0.9 - 0.75 * t))
@@ -122,7 +128,7 @@ class Scene:
         surface.set_clip(pygame.Rect(vp.rect))
 
         x0, x1 = vp.u_range
-        b0, b1 = h.beta0[step], h.beta1[step]
+        b0, b1 = h.beta[0, step], h.beta[1, step]
         t0, t1 = self.true_beta
         dashed_line(
             surface, TRUE, vp.to_px(x0, t1 * x0 + t0),
@@ -135,11 +141,11 @@ class Scene:
             pygame.draw.line(
                 overlay,
                 (*ESTIMATE, 25 + 12 * k),
-                vp.to_px(x0, h.beta1[t] * x0 + h.beta0[t]),
-                vp.to_px(x1, h.beta1[t] * x1 + h.beta0[t]),
+                vp.to_px(x0, h.beta[1, t] * x0 + h.beta[0, t]),
+                vp.to_px(x1, h.beta[1, t] * x1 + h.beta[0, t]),
                 2,
             )
-        for xi, yi in zip(self.x, self.y):
+        for xi, yi in self.points:
             pygame.draw.line(
                 overlay, (*ESTIMATE, 90), vp.to_px(xi, yi),
                 vp.to_px(xi, b1 * xi + b0), 1,
@@ -150,7 +156,7 @@ class Scene:
             surface, ESTIMATE, vp.to_px(x0, b1 * x0 + b0),
             vp.to_px(x1, b1 * x1 + b0), 3,
         )
-        for xi, yi in zip(self.x, self.y):
+        for xi, yi in self.points:
             pygame.draw.circle(surface, DATA, vp.to_px(xi, yi), 4)
         surface.set_clip(None)
 
@@ -167,24 +173,22 @@ class Scene:
 
         pygame.draw.circle(surface, TRUE, vp.to_px(*self.true_beta), 6)
         pygame.draw.circle(surface, BG, vp.to_px(*self.true_beta), 6, 2)
-        cx, cy = vp.to_px(self.b0_star, self.b1_star)
+        cx, cy = vp.to_px(self.beta_star[0, 0], self.beta_star[1, 0])
         for dx, dy in ((7, 7), (7, -7)):
             pygame.draw.line(
                 surface, MINIMUM, (cx - dx, cy - dy), (cx + dx, cy + dy), 3
             )
 
-        path = [vp.to_px(h.beta0[t], h.beta1[t]) for t in range(step + 1)]
+        path = [vp.to_px(b0, b1) for b0, b1 in h.beta[:, : step + 1].T.tolist()]
         if len(path) > 1:
             pygame.draw.lines(surface, ESTIMATE, False, path, 2)
         for p in path[:-1]:
             pygame.draw.circle(surface, ESTIMATE, p, 2)
 
-        # Preview of the next update, -lr * grad.
+        # Preview of the next update, beta - lr * grad.
         if step < h.n_steps:
-            tip = vp.to_px(
-                h.beta0[step] - h.lr * h.grad_beta0[step],
-                h.beta1[step] - h.lr * h.grad_beta1[step],
-            )
+            nxt = h.beta[:, [step]] - h.lr * h.grad[:, [step]]  # (2, 1)
+            tip = vp.to_px(nxt[0, 0], nxt[1, 0])
             pygame.draw.line(surface, TEXT, path[-1], tip, 2)
             pygame.draw.circle(surface, TEXT, tip, 3)
 
@@ -212,7 +216,7 @@ class Scene:
             MINIMUM, "bottomright",
         )
 
-        points = [vp.to_px(t, self.log_loss[t]) for t in range(step + 1)]
+        points = [vp.to_px(t, self.log_loss[0, t]) for t in range(step + 1)]
         if len(points) > 1:
             pygame.draw.lines(surface, ESTIMATE, False, points, 2)
         pygame.draw.circle(surface, ESTIMATE, points[-1], 4)
