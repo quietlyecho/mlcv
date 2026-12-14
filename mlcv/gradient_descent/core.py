@@ -7,7 +7,8 @@ Everything here is plain NumPy; the animation only reads its output.
 
 Shapes: every array is 2-D, vectors included. Data ``x`` and ``y`` are
 column vectors ``(n, 1)``; one ``beta`` is a column ``(2, 1)``, and several
-are columns side by side, ``(2, g)``.
+are columns side by side, ``(2, g)``. Here shape like ``(n, )`` is being
+avoided, because it tends to introduce bugs when used together with 2D arrays.
 """
 
 from __future__ import annotations
@@ -68,11 +69,11 @@ def make_data(
     n: int = 50,
     beta0: float = -1.0,
     beta1: float = 2.0,
-    noise: float = 1.0,
+    err_sd: float = 1.0,
     x_range: tuple[float, float] = (-2.0, 4.0),
     seed: int = 0,
 ) -> tuple[FloatArray, FloatArray]:
-    """Sample points from ``y = beta1 * x + beta0 + N(0, noise^2)``.
+    """Sample points from ``y = beta1 * x + beta0 + N(0, err_sd^2)``.
 
     Parameters
     ----------
@@ -80,7 +81,7 @@ def make_data(
         Number of data points.
     beta0, beta1 : float
         Intercept and slope of the true line.
-    noise : float
+    err_sd : float
         Standard deviation of the Gaussian noise added to ``y``.
     x_range : tuple of float
         ``x`` is drawn uniformly from this interval.
@@ -95,16 +96,13 @@ def make_data(
     rng = np.random.default_rng(seed)
     lo, hi = x_range
     x = rng.uniform(lo, hi, size=(n, 1))
-    y = beta1 * x + beta0 + rng.normal(0.0, noise, size=(n, 1))
+    y = beta1 * x + beta0 + rng.normal(0.0, err_sd, size=(n, 1))
     return x, y
 
 
 def design_matrix(x: FloatArray) -> FloatArray:
-    """Design matrix ``X = [1, x]`` of shape ``(n, 2)``.
-
-    Column 0 multiplies ``beta0`` (the intercept), column 1 ``beta1``.
-    """
-    return np.hstack([np.ones_like(x), x])
+    """Design matrix ``X = [1, x]`` of shape ``(n, 2)``."""
+    return np.concat([np.ones_like(x), x], axis=1)
 
 
 def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
@@ -278,7 +276,8 @@ def loss_window(
     A square window plotted with equal aspect keeps the geometry honest:
     each gradient step is then visibly perpendicular to the contour lines.
     """
-    betas = np.hstack([history.beta, least_squares_fit(x, y)])  # (2, T + 2)
+    # (2, T + 2): every beta on the path, then the least-squares beta.
+    betas = np.concat([history.beta, least_squares_fit(x, y)], axis=1)
     lo = betas.min(axis=1, keepdims=True)  # (2, 1)
     hi = betas.max(axis=1, keepdims=True)
     mid = 0.5 * (lo + hi)

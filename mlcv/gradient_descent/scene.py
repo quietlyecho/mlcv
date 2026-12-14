@@ -74,7 +74,7 @@ class Scene:
         self.true_beta = true_beta
         self.fonts = fonts
         # (x, y) pairs as plain floats, for drawing.
-        self.points: list[list[float]] = np.hstack([x, y]).tolist()
+        self.points: list[list[float]] = np.concat([x, y], axis=1).tolist()
         self.beta_star = least_squares_fit(x, y)  # (2, 1)
         self.rss_star = rss_loss(self.beta_star, x, y).item()
 
@@ -103,7 +103,8 @@ class Scene:
             1, height
         )
         B0, B1 = np.broadcast_arrays(b0_col, b1_row)  # (width, height)
-        betas = np.vstack([B0.reshape(1, -1), B1.reshape(1, -1)])  # (2, g)
+        # (2, g): row 0 is every grid beta0, row 1 every grid beta1.
+        betas = np.concat([B0.reshape(1, -1), B1.reshape(1, -1)], axis=0)
         grid_loss = rss_loss(betas, x, y).reshape(width, height)
         log_l = np.log10(np.maximum(grid_loss, 1e-12))
         t = (log_l - log_l.min()) / max(np.ptp(log_l), 1e-12)
