@@ -106,13 +106,21 @@ def design_matrix(x: FloatArray) -> FloatArray:
 
 
 def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
-    r"""Residual sum of squares of the line for each column of ``betas``.
+    r"""Residual sum of squares of the line for each column vector in ``betas``.
 
     Parameters
     ----------
     betas : FloatArray
-        Shape ``(2, g)``: each column is one ``(beta0, beta1)``. Pass
-        ``(2, 1)`` for a single line, or a whole grid at once.
+        Shape ``(2, g)``: each column vector is a ``(beta0, beta1)^T``.
+        Pass ``(2, 1)`` for a single line, or a whole grid at once.
+
+        Examples of five ``(beta0, beta1)`` column vectors:
+
+        ```
+        [[ 1, 1.5, 1.2, 0.9, 0.5],
+         [ 2,   5,   3, 2.1, 1.5]]
+        ```
+
     x, y : FloatArray
         Data of shape ``(n, 1)``.
 
@@ -135,10 +143,12 @@ def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
     _check_data(x, y)
     _check_betas(betas)
     X = design_matrix(x)
-    G, c = X.T @ X, X.T @ y
+    G = np.matmul(X.T, X)
+    c = np.matmul(X.T, y)
     # beta^T G beta for every column at once: column-wise sum of B * (G B).
-    quad = np.sum(betas * (G @ betas), axis=0, keepdims=True)
-    return quad - 2.0 * (c.T @ betas) + y.T @ y
+    quad = np.sum(betas * np.matmul(G, betas), axis=0, keepdims=True)
+    out = quad - 2.0 * np.matmul(c.T, betas) + np.matmul(y.T, y)
+    return out
 
 
 def rss_gradient(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
@@ -166,8 +176,9 @@ def rss_gradient(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
     _check_data(x, y)
     _check_betas(betas)
     X = design_matrix(x)
-    G, c = X.T @ X, X.T @ y
-    return 2.0 * (G @ betas - c)
+    G = np.matmul(X.T, X)
+    c = np.matmul(X.T, y)
+    return 2.0 * (np.matmul(G, betas) - c)
 
 
 def run_gradient_descent(
@@ -249,7 +260,9 @@ def least_squares_fit(x: FloatArray, y: FloatArray) -> FloatArray:
     """
     _check_data(x, y)
     X = design_matrix(x)
-    return np.linalg.solve(X.T @ X, X.T @ y)
+    G = np.matmul(X.T, X)
+    c = np.matmul(X.T, y)
+    return np.linalg.solve(G, c)
 
 
 def loss_window(
