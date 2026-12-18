@@ -108,18 +108,25 @@ def design_matrix(x: FloatArray) -> FloatArray:
 def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
     r"""Residual sum of squares of the line for each column vector in ``betas``.
 
+    This function is used by two callers:
+
+    1. the gradient descent loop that passes one ``beta`` ``(2, 1)``
+    2. the contour plot that passes its whole grid ``(2, g)`` at once
+
+    The benefit of using this function in the contour plot is to save time.
+    Getting loss values this way for the grid is much faster than making ``g``
+    separate calls.
+
     Parameters
     ----------
     betas : FloatArray
         Shape ``(2, g)``: each column vector is a ``(beta0, beta1)^T``.
         Pass ``(2, 1)`` for a single line, or a whole grid at once.
 
-        Examples of five ``(beta0, beta1)`` column vectors:
+        Examples of five ``(beta0, beta1)`` column vectors::
 
-        ```
-        [[ 1, 1.5, 1.2, 0.9, 0.5],
-         [ 2,   5,   3, 2.1, 1.5]]
-        ```
+            [[ 1, 1.5, 1.2, 0.9, 0.5],
+             [ 2,   5,   3, 2.1, 1.5]]
 
     x, y : FloatArray
         Data of shape ``(n, 1)``.
@@ -137,15 +144,24 @@ def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
         = \beta^\top G \beta - 2 c^\top \beta + y^\top y,
         \qquad G = X^\top X, \; c = X^\top y.
 
-    ``G`` and ``c`` cost ``O(n)`` once; each ``beta`` then costs ``O(1)``,
-    with no ``(g, n)`` temporary.
+    ``G`` and ``c`` cost ``O(n)`` once; each ``beta`` then costs ``O(1)``.
     """
     _check_data(x, y)
     _check_betas(betas)
     X = design_matrix(x)
+
+    # Calculate Gram matrix here once, because it is used for every beta
     G = np.matmul(X.T, X)
+
+    # Calculate `X^T y` for similar reasons (not sure if it has a name)
     c = np.matmul(X.T, y)
-    # beta^T G beta for every column at once: column-wise sum of B * (G B).
+
+    # Didn't do ``np.matmul(betas.T, np.matmul(G, betas))`` because it would
+    # produce lots of unneeded numbers, due to that ``betas`` here is of shape
+    # (p, g), not (p, 1), which in turn is to support plotting contour map
+    # for RSS; in below line we essentially produced
+    #
+    # ``[beta_1^T G beta_1, beta_2^T G beta_2, ... ]``
     quad = np.sum(betas * np.matmul(G, betas), axis=0, keepdims=True)
     out = quad - 2.0 * np.matmul(c.T, betas) + np.matmul(y.T, y)
     return out
