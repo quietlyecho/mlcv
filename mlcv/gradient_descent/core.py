@@ -65,6 +65,10 @@ def _check_betas(betas: FloatArray) -> None:
     assert betas.ndim == 2 and betas.shape[0] == 2, betas.shape
 
 
+def _check_beta(beta: FloatArray) -> None:
+    assert beta.shape == (2, 1), beta.shape
+
+
 def make_data(
     n: int = 50,
     beta0: float = -1.0,
@@ -167,20 +171,21 @@ def rss_loss(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
     return out
 
 
-def rss_gradient(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
-    r"""Gradient of the RSS with respect to ``(beta0, beta1)``.
+def rss_gradient(beta: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
+    r"""Gradient of the RSS with respect to beta vector.
 
     Parameters
     ----------
-    betas : FloatArray
-        Shape ``(2, g)``: each column is one ``(beta0, beta1)``.
+    beta : FloatArray
+        Shape ``(p, 1)``: the point ``beta^T`` at which the
+        gradient is evaluated; p is the length of beta vectors.
     x, y : FloatArray
         Data of shape ``(n, 1)``.
 
     Returns
     -------
     FloatArray
-        Shape ``(2, g)``: the gradient at each column.
+        Shape ``(2, 1)``: the gradient at ``beta``.
 
     Notes
     -----
@@ -190,11 +195,11 @@ def rss_gradient(betas: FloatArray, x: FloatArray, y: FloatArray) -> FloatArray:
         = 2 (G\beta - c).
     """
     _check_data(x, y)
-    _check_betas(betas)
+    _check_beta(beta)
     X = design_matrix(x)
     G = np.matmul(X.T, X)
     c = np.matmul(X.T, y)
-    return 2.0 * (np.matmul(G, betas) - c)
+    return 2.0 * (np.matmul(G, beta) - c)
 
 
 def run_gradient_descent(
