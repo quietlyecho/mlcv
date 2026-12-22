@@ -232,9 +232,7 @@ def run_gradient_descent(
 
     Notes
     -----
-    The update is ``beta <- beta - lr * grad``. The RSS gradient grows with
-    the number of points ``n``, so a stable learning rate shrinks like
-    ``1 / n``.
+    The update is ``beta <- beta - lr * grad``.
     """
     beta = np.empty((2, n_steps + 1))
     grad = np.empty((2, n_steps + 1))
