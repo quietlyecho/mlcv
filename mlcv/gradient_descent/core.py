@@ -274,8 +274,15 @@ def least_squares_fit(x: FloatArray, y: FloatArray) -> FloatArray:
 
     Notes
     -----
-    Solves the normal equations :math:`X^\top X \beta = X^\top y` without
-    forming an inverse.
+    Solves the normal equations :math:`X^\top X \beta = X^\top y` with
+    ``np.linalg.solve`` rather than the textbook formula
+    :math:`(X^\top X)^{-1} X^\top y`: solving is cheaper than forming the
+    inverse and has stronger accuracy guarantees in general [1]_.
+
+    References
+    ----------
+    .. [1] J. D. Cook, "Don't invert that matrix", 2010.
+       https://www.johndcook.com/blog/2010/01/19/dont-invert-that-matrix/
     """
     _check_data(x, y)
     X = design_matrix(x)
