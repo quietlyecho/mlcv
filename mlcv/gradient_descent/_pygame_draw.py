@@ -23,12 +23,12 @@ if TYPE_CHECKING:
 Color = tuple[int, int, int]
 
 WINDOW = (1280, 720)
-BG: Color = (24, 26, 31)
-PANEL: Color = (34, 37, 44)
-GRID: Color = (52, 56, 66)
-MUTED: Color = (150, 156, 168)
-TEXT: Color = (228, 231, 236)
-ERROR: Color = (240, 96, 96)
+BG: Color = (236, 234, 229)
+PANEL: Color = (247, 246, 242)
+GRID: Color = (216, 213, 206)
+MUTED: Color = (101, 99, 93)
+TEXT: Color = (38, 38, 36)
+ERROR: Color = (161, 29, 43)
 COORD_LIMIT = 10_000  # clamp pixel coords so huge values can't overflow
 
 _FONT_DIR = files("mlcv") / "assets" / "fonts"
@@ -125,21 +125,17 @@ def nice_ticks(lo: float, hi: float, max_intervals: int = 6) -> list[float]:
     return [k * step + 0.0 for k in ks]
 
 
-# ColorBrewer "Blues", the same anchors as matplotlib's Blues colormap.
-_BLUES = np.array(
+_GREYS = np.array(
     [
         [int(h[i : i + 2], 16) for i in (0, 2, 4)]
-        for h in (
-            "f7fbff", "deebf7", "c6dbef", "9ecae1", "6baed6",
-            "4292c6", "2171b5", "08519c", "08306b",
-        )
+        for h in ("f6f5f2", "d4d1c9", "8c8981")
     ],
     dtype=float,
 )
 
 
-def blues(t: NDArray[np.float64]) -> NDArray[np.uint8]:
-    """Sequential blue colormap: 0 is near-white, 1 is dark navy.
+def greys(t: NDArray[np.float64]) -> NDArray[np.uint8]:
+    """Sequential warm-grey colormap: 0 is off-white, 1 is mid grey.
 
     Parameters
     ----------
@@ -153,8 +149,8 @@ def blues(t: NDArray[np.float64]) -> NDArray[np.uint8]:
     """
     t = np.clip(t, 0.0, 1.0)
     # np.interp only takes 1-D lookup tables, hence 1-D anchors here.
-    anchors = np.linspace(0.0, 1.0, len(_BLUES))
-    rgb = [np.interp(t, anchors, _BLUES[:, c]) for c in range(3)]
+    anchors = np.linspace(0.0, 1.0, len(_GREYS))
+    rgb = [np.interp(t, anchors, _GREYS[:, c]) for c in range(3)]
     return np.stack(rgb, axis=-1).round().astype(np.uint8)
 
 

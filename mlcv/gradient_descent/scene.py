@@ -18,10 +18,10 @@ from mlcv.gradient_descent._pygame_draw import (
     Color,
     Fonts,
     Viewport,
-    blues,
     dashed_line,
     draw_axes,
     draw_text,
+    greys,
     padded,
 )
 from mlcv.gradient_descent.core import (
@@ -35,10 +35,10 @@ from mlcv.gradient_descent.core import (
 if TYPE_CHECKING:
     import pygame
 
-DATA: Color = (205, 210, 218)
-ESTIMATE: Color = (242, 142, 43)
-TRUE: Color = (236, 112, 160)
-MINIMUM: Color = (255, 255, 255)
+DATA: Color = (60, 59, 56)
+ESTIMATE: Color = (226, 102, 30)
+TRUE: Color = (68, 103, 143)
+MINIMUM: Color = TEXT
 
 _DATA_RECT = (80, 70, 470, 560)
 _CONTOUR_RECT = (660, 70, 260, 260)
@@ -109,7 +109,7 @@ class Scene:
         log_l = np.log10(np.maximum(grid_loss, 1e-12))
         t = (log_l - log_l.min()) / max(np.ptp(log_l), 1e-12)
         t = np.floor(t * 16) / 16
-        self.heatmap = pygame.surfarray.make_surface(blues(0.9 - 0.75 * t))
+        self.heatmap = pygame.surfarray.make_surface(greys(0.9 - 0.75 * t))
 
     def draw(self, surface: pygame.Surface, step: int) -> None:
         """Draw all three panels for ``step``."""

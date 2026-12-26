@@ -22,7 +22,9 @@ from mlcv.gradient_descent._pygame_draw import (
 if TYPE_CHECKING:
     import pygame
 
-_ACCENT: Color = (242, 142, 43)
+_ACCENT: Color = (226, 102, 30)
+_BUTTON: Color = (60, 59, 56)
+_ON_ACCENT: Color = (28, 28, 26)
 _ALLOWED_CHARS = set("0123456789.-+eE")
 
 
@@ -169,12 +171,10 @@ class Button:
         font: pygame.font.Font,
         hovered: bool = False,
     ) -> None:
-        """Draw the button, brighter while the mouse is over it."""
+        """Draw the button: dark grey, turning accent orange on hover."""
         import pygame
 
         rect = pygame.Rect(self.rect)
-        fill = _ACCENT if hovered else (196, 112, 32)
+        fill, ink = (_ACCENT, _ON_ACCENT) if hovered else (_BUTTON, PANEL)
         pygame.draw.rect(surface, fill, rect, border_radius=6)
-        draw_text(
-            surface, self.label, rect.center, font, (20, 20, 24), "center"
-        )
+        draw_text(surface, self.label, rect.center, font, ink, "center")
