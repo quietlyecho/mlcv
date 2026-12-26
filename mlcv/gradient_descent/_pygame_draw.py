@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from importlib.resources import files
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -30,6 +31,10 @@ TEXT: Color = (228, 231, 236)
 ERROR: Color = (240, 96, 96)
 COORD_LIMIT = 10_000  # clamp pixel coords so huge values can't overflow
 
+_FONT_DIR = files("mlcv") / "assets" / "fonts"
+FONT_REGULAR = _FONT_DIR / "JetBrainsMonoNL-Regular.ttf"
+FONT_BOLD = _FONT_DIR / "JetBrainsMonoNL-Bold.ttf"
+
 
 @dataclass(frozen=True)
 class Fonts:
@@ -41,13 +46,13 @@ class Fonts:
 
     @classmethod
     def default(cls) -> Fonts:
-        """Default fonts; call only after ``pygame.init()``."""
+        """Bundled JetBrains Mono; call only after ``pygame.init()``."""
         import pygame
 
         return cls(
-            body=pygame.font.Font(None, 24),
-            small=pygame.font.Font(None, 20),
-            title=pygame.font.Font(None, 28),
+            body=pygame.font.Font(FONT_REGULAR, 13),
+            small=pygame.font.Font(FONT_REGULAR, 11),
+            title=pygame.font.Font(FONT_BOLD, 15),
         )
 
 

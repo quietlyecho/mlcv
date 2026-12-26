@@ -55,7 +55,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--n", type=int, default=50, help="number of data points"
     )
     data.add_argument(
-        "--noise", type=float, default=1.0, help="noise standard deviation"
+        "--err-sd", type=float, default=1.0, help="noise standard deviation"
     )
     data.add_argument(
         "--seed", type=int, default=0, help="random seed"
@@ -74,7 +74,7 @@ def run(args: argparse.Namespace) -> None:
         n=args.n,
         beta0=args.true_beta0,
         beta1=args.true_beta1,
-        noise=args.noise,
+        err_sd=args.err_sd,
         seed=args.seed,
     )
     animate(
