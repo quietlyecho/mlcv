@@ -4,6 +4,17 @@
 users to generate animated visualizations which aim to help users
 understand concepts in the field of machine learning (ML).
 
+# Usage
+
+Install with pipx, then run a concept:
+
+```sh
+pipx install git+https://github.com/quietlyecho/mlcv.git
+mlcv --help          # list concepts
+mlcv gd              # gradient descent
+mlcv gd --help       # its options
+```
+
 # Motivation
 
 ML has become quite important, and it will remain so in the 
