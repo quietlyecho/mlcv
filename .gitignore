@@ -1,0 +1,15 @@
+# Python cache
+__pycache__/
+
+# Tmp
+.tmp/
+
+# Virtual envs and secrets
+.venv/
+.env
+
+# macOS Finder metadata
+.DS_Store
+
+# Claude Code: personal, per-machine settings
+.claude/settings.local.json

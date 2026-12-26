@@ -1,0 +1,180 @@
+"""Minimal pygame-ce widgets: a numeric input field and a push button.
+
+pygame has no built-in widgets; these cover just what the animations need,
+without adding a GUI dependency.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from mlcv.gradient_descent._pygame_draw import (
+    GRID,
+    MUTED,
+    PANEL,
+    TEXT,
+    Color,
+    draw_text,
+)
+
+if TYPE_CHECKING:
+    import pygame
+
+_ACCENT: Color = (226, 102, 30)
+_BUTTON: Color = (60, 59, 56)
+_ON_ACCENT: Color = (28, 28, 26)
+_ALLOWED_CHARS = set("0123456789.-+eE")
+
+
+@dataclass
+class NumberField:
+    """A click-to-edit box holding one int or float.
+
+    Click to focus, type, then press Enter (or click elsewhere) to commit;
+    Esc cancels. An invalid entry is rejected and the old value kept.
+
+    Attributes
+    ----------
+    rect : tuple of int
+        ``(left, top, width, height)`` in pixels.
+    value : float
+        Current committed value.
+    integer : bool
+        Accept whole numbers only.
+    lo, hi : float
+        Inclusive bounds for a valid value.
+    name : str
+        Used in error messages.
+    enabled : bool
+        Whether the field can be focused and edited.
+    """
+
+    rect: tuple[int, int, int, int]
+    value: float
+    integer: bool = False
+    lo: float = -math.inf
+    hi: float = math.inf
+    name: str = "value"
+    enabled: bool = True
+    focused: bool = field(default=False, init=False)
+    text: str = field(default="", init=False)
+
+    def contains(self, pos: tuple[int, int]) -> bool:
+        """Whether pixel ``pos`` lies inside the field."""
+        import pygame
+
+        return pygame.Rect(self.rect).collidepoint(pos)
+
+    def display(self) -> str:
+        """The committed value as shown in the box."""
+        return str(int(self.value)) if self.integer else f"{self.value:.4g}"
+
+    def focus(self) -> None:
+        """Start editing, pre-filled with the current value."""
+        self.focused, self.text = True, self.display()
+
+    def cancel(self) -> None:
+        """Stop editing and keep the old value."""
+        self.focused = False
+
+    def commit(self) -> str | None:
+        """Stop editing and store the typed value if it is valid.
+
+        Returns
+        -------
+        str or None
+            An error message if the text was rejected, else None.
+        """
+        self.focused = False
+        try:
+            value = float(self.text)
+        except ValueError:
+            return f"{self.name}: '{self.text}' is not a number"
+        if not math.isfinite(value):
+            return f"{self.name}: must be finite"
+        if self.integer and value != int(value):
+            return f"{self.name}: must be a whole number"
+        if not self.lo <= value <= self.hi:
+            return f"{self.name}: must be between {self.lo:g} and {self.hi:g}"
+        self.value = int(value) if self.integer else value
+        return None
+
+    def edit(self, event: pygame.event.Event) -> bool:
+        """Apply a key press to the text being typed.
+
+        Parameters
+        ----------
+        event : pygame.event.Event
+            A ``KEYDOWN`` event.
+
+        Returns
+        -------
+        bool
+            True if the key was used for editing.
+        """
+        import pygame
+
+        if event.key == pygame.K_BACKSPACE:
+            self.text = self.text[:-1]
+            return True
+        if event.unicode and event.unicode in _ALLOWED_CHARS:
+            self.text += event.unicode
+            return True
+        return False
+
+    def draw(self, surface: pygame.Surface, font: pygame.font.Font) -> None:
+        """Draw the box, its text and, while editing, a caret."""
+        import pygame
+
+        rect = pygame.Rect(self.rect)
+        if self.enabled:
+            pygame.draw.rect(surface, PANEL, rect, border_radius=4)
+            border = _ACCENT if self.focused else GRID
+            pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
+        text = self.text if self.focused else self.display()
+        color = TEXT if self.enabled else MUTED
+        right = (rect.right - 8, rect.centery)
+        draw_text(surface, text, right, font, color, "midright")
+        if self.focused:
+            x = rect.right - 6
+            pygame.draw.line(
+                surface, _ACCENT, (x, rect.top + 5), (x, rect.bottom - 5), 2
+            )
+
+
+@dataclass
+class Button:
+    """A clickable rectangle with a text label.
+
+    Attributes
+    ----------
+    rect : tuple of int
+        ``(left, top, width, height)`` in pixels.
+    label : str
+        Text shown on the button.
+    """
+
+    rect: tuple[int, int, int, int]
+    label: str
+
+    def contains(self, pos: tuple[int, int]) -> bool:
+        """Whether pixel ``pos`` lies inside the button."""
+        import pygame
+
+        return pygame.Rect(self.rect).collidepoint(pos)
+
+    def draw(
+        self,
+        surface: pygame.Surface,
+        font: pygame.font.Font,
+        hovered: bool = False,
+    ) -> None:
+        """Draw the button: dark grey, turning accent orange on hover."""
+        import pygame
+
+        rect = pygame.Rect(self.rect)
+        fill, ink = (_ACCENT, _ON_ACCENT) if hovered else (_BUTTON, PANEL)
+        pygame.draw.rect(surface, fill, rect, border_radius=6)
+        draw_text(surface, self.label, rect.center, font, ink, "center")
