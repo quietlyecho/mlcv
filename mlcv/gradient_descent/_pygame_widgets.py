@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mlcv.gradient_descent._pygame_draw import (
+    ERROR,
     GRID,
     MUTED,
     PANEL,
@@ -33,7 +34,9 @@ class NumberField:
     """A click-to-edit box holding one int or float.
 
     Click to focus, type, then press Enter (or click elsewhere) to commit;
-    Esc cancels. An invalid entry is rejected and the old value kept.
+    Esc cancels. An invalid entry is rejected: the field stays in edit mode
+    with the text in red until it is fixed or cancelled, and the old value
+    is kept.
 
     Attributes
     ----------
@@ -60,6 +63,7 @@ class NumberField:
     enabled: bool = True
     focused: bool = field(default=False, init=False)
     text: str = field(default="", init=False)
+    invalid: bool = field(default=False, init=False)
 
     def contains(self, pos: tuple[int, int]) -> bool:
         """Whether pixel ``pos`` lies inside the field."""
@@ -73,21 +77,32 @@ class NumberField:
 
     def focus(self) -> None:
         """Start editing, pre-filled with the current value."""
-        self.focused, self.text = True, self.display()
+        self.focused, self.text, self.invalid = True, self.display(), False
 
     def cancel(self) -> None:
         """Stop editing and keep the old value."""
-        self.focused = False
+        self.focused = self.invalid = False
 
     def commit(self) -> str | None:
-        """Stop editing and store the typed value if it is valid.
+        """Store the typed value if it is valid, and stop editing.
+
+        A rejected entry leaves the field in edit mode, marked invalid.
 
         Returns
         -------
         str or None
             An error message if the text was rejected, else None.
         """
-        self.focused = False
+        error = self._check()
+        if error is None:
+            value = float(self.text)
+            self.value = int(value) if self.integer else value
+            self.focused = False
+        self.invalid = error is not None
+        return error
+
+    def _check(self) -> str | None:
+        """Why the typed text is not a valid value, or None if it is."""
         try:
             value = float(self.text)
         except ValueError:
@@ -98,7 +113,6 @@ class NumberField:
             return f"{self.name}: must be a whole number"
         if not self.lo <= value <= self.hi:
             return f"{self.name}: must be between {self.lo:g} and {self.hi:g}"
-        self.value = int(value) if self.integer else value
         return None
 
     def edit(self, event: pygame.event.Event) -> bool:
@@ -117,10 +131,10 @@ class NumberField:
         import pygame
 
         if event.key == pygame.K_BACKSPACE:
-            self.text = self.text[:-1]
+            self.text, self.invalid = self.text[:-1], False
             return True
         if event.unicode and event.unicode in _ALLOWED_CHARS:
-            self.text += event.unicode
+            self.text, self.invalid = self.text + event.unicode, False
             return True
         return False
 
@@ -134,15 +148,21 @@ class NumberField:
             border = _ACCENT if self.focused else MUTED
         else:
             border = GRID  # a faint outline: still a box, but read-only
+        if self.invalid:
+            border = ERROR
         pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
         text = self.text if self.focused else self.display()
-        color = TEXT if self.enabled else MUTED
+        color = (ERROR if self.invalid else TEXT) if self.enabled else MUTED
         right = (rect.right - 8, rect.centery)
+        # Clip, so a long entry can't spill over the neighbouring labels.
+        previous = surface.get_clip()
+        surface.set_clip(rect.inflate(-4, -2))
         draw_text(surface, text, right, font, color, "midright")
+        surface.set_clip(previous)
         if self.focused:
             x = rect.right - 6
             pygame.draw.line(
-                surface, _ACCENT, (x, rect.top + 5), (x, rect.bottom - 5), 2
+                surface, border, (x, rect.top + 4), (x, rect.bottom - 4), 2
             )
 
 

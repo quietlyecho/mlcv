@@ -1,23 +1,23 @@
 """The ``mlcv gd`` window: plot panels, settings column and event loop.
 
-The layout follows the "Interfaces" slides. Left: the three plot panels.
-Right, top to bottom: a row of buttons, then boxes for the parameters, the
-hyperparameters, the visualization settings and the cost function value,
-and an information box.
+The layout follows the "Interfaces" slides. A heading across the top;
+left, the three plot panels; right, top to bottom: a row of buttons, then
+boxes for the parameters (p2.a), the hyperparameters (p2.b), the
+visualization settings (p2.c) and the status (p2.d: iterating step and
+cost function value).
 
 The window opens in a *ready* state, where the initial β0/β1, the number of
 steps, the learning rate and the time between steps can be edited. ``p``
 (or its button) starts the run, then pauses and resumes it. While paused
 mid-run only the time between steps can change, and it applies on resume.
 While paused, ``←``/``→`` (or their buttons) step backward/forward,
-repeating while held. Hovering over a term such as RSS explains it in the
-information box, which scrolls with the mouse wheel.
+repeating while held. An invalid entry stays in its field, in red, until
+it is fixed or cancelled with Esc.
 """
 
 from __future__ import annotations
 
 import os
-import re
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
@@ -26,13 +26,11 @@ from mlcv.gradient_descent._pygame_draw import (
     ERROR,
     GRID,
     MUTED,
-    PANEL,
     TEXT,
     WINDOW,
     Color,
     Fonts,
     draw_text,
-    wrap_text,
 )
 from mlcv.gradient_descent._pygame_widgets import Button, NumberField
 from mlcv.gradient_descent.core import FloatArray, run_gradient_descent
@@ -41,39 +39,42 @@ from mlcv.gradient_descent.scene import Scene
 if TYPE_CHECKING:
     import pygame
 
-# Settings column geometry (pixels), top to bottom.
-_LEFT, _RIGHT = 933, 1254  # column edges
-_TEXT_X = _LEFT + 14  # left edge of labels inside the boxes
-_BUTTONS_TOP, _BUTTON_W, _BUTTON_H, _BUTTON_GAP = 64, 60, 41, 5
-_COLS = {"true": 1033, "init": 1105, "current": 1177}  # cell left edges
-_CELL_W, _CELL_H = 64, 28
+_HEADING = "Gradient Descent with Linear Regression"
+
+# Values that change during a run (current β, step, cost), once it starts:
+# a darker shade of the estimate's orange, dark enough for small text
+# (4.8:1 against the background).
+_LIVE: Color = (168, 74, 14)
+
+# Settings column geometry (pixels), as on the "Interfaces" slide. Its
+# right margin equals p1's left margin (15 px).
+_LEFT, _RIGHT = 944, 1265  # column edges
+_TEXT_X = _LEFT + 15  # left edge of labels inside the boxes
+# Five equal buttons, equal gaps, spanning the column exactly.
+_BUTTONS_TOP, _BUTTON_W, _BUTTON_H, _BUTTON_GAP = 95, 61, 38, 4
+_COLS = {"true": 1045, "init": 1116, "current": 1187}  # cell left edges
+_CELL_W, _CELL_H = 60, 20
 _BOXES = {  # (top, height) of each outlined group
-    "parameters": (114, 116),
-    "hyperparameters": (238, 108),
-    "visualization": (354, 76),
-    "cost": (438, 70),
+    "parameters": (148, 108),  # p2.a
+    "hyperparameters": (269, 100),  # p2.b
+    "visualization": (383, 70),  # p2.c
+    "status": (466, 80),  # p2.d (taller than the slide, for its header)
+}
+_TITLES = {  # section titles: (text, top)
+    "parameters": ("Parameters", 156),
+    "hyperparameters": ("Hyper-parameters", 277),
 }
 _ROWS = {  # cell top edges
-    "beta0": 150, "beta1": 188,
-    "steps": 272, "lr": 308,
-    "interval": 378,
-    "cost": 459,
+    "beta0": 200, "beta1": 224,
+    "steps": 308, "lr": 336,
+    "interval": 408,
+    "step_now": 492, "cost": 518,
 }
-_INFO_RECT = (_LEFT, 516, _RIGHT - _LEFT, 142)  # information box
-_SCROLL_STEP = 18  # pixels per mouse-wheel notch
 
 # Holding an arrow key or step button: first repeat after the delay, then
 # one step per interval (seconds), like a keyboard's own auto-repeat.
 _REPEAT_DELAY = 0.35
 _REPEAT_EVERY = 0.05
-
-# Terms explained when the mouse is over a label that contains them.
-_GLOSSARY = {
-    "RSS": "RSS stands for Residual Sum of Squares. It's a common "
-    "statistic to be used as the cost function in a linear regression "
-    "problem.",
-}
-_HINT = "Hover over RSS to see what it means."
 
 
 class _State(Enum):
@@ -101,6 +102,16 @@ def _box_rect(name: str) -> tuple[int, int, int, int]:
     return (_LEFT, top, _RIGHT - _LEFT, height)
 
 
+def _fit_number(value: float, font: pygame.font.Font, width: int) -> str:
+    """``value`` with as many significant digits (4 down to 1) as fit in
+    ``width`` pixels, e.g. ``-1.376e+05`` becomes ``-1e+05``."""
+    for digits in (4, 3, 2, 1):
+        text = f"{value:.{digits}g}"
+        if font.size(text)[0] <= width:
+            break
+    return text
+
+
 class _App:
     """State, widgets and drawing for one ``mlcv gd`` window."""
 
@@ -118,11 +129,10 @@ class _App:
         self.x, self.y, self.true_beta = x, y, true_beta
         self.fonts = Fonts.default()
 
-        # Every editable field sits in the "Init" (also "Total") column.
-        def cell(row: str, width: int = _CELL_W) -> tuple[int, int, int, int]:
-            return (_COLS["init"], _ROWS[row], width, _CELL_H)
+        # Every editable field sits in the "Init" column.
+        def cell(row: str) -> tuple[int, int, int, int]:
+            return (_COLS["init"], _ROWS[row], _CELL_W, _CELL_H)
 
-        lr_width = _COLS["current"] + _CELL_W - _COLS["init"]
         self.fields = {
             "beta0": NumberField(
                 cell("beta0"), beta0_init, lo=-1e6, hi=1e6, name="Init β0"
@@ -132,12 +142,10 @@ class _App:
             ),
             "steps": NumberField(
                 cell("steps"), n_steps, integer=True, lo=1, hi=10_000,
-                name="Number of steps",
+                name="Total iterating steps",
             ),
-            # No "current" cell on this row, so the field may use its space.
             "lr": NumberField(
-                cell("lr", lr_width), lr, lo=1e-12, hi=1e6,
-                name="Learning rate",
+                cell("lr"), lr, lo=1e-12, hi=1e6, name="Learning rate"
             ),
             "interval": NumberField(
                 cell("interval"), interval, lo=0.01, hi=10.0,
@@ -152,22 +160,18 @@ class _App:
             "next": Button(_button_rect(3), "Next step\n(→)"),
             "quit": Button(_button_rect(4), "Quit\n(q)"),
         }
+        # The last rejected entry's reason; the field itself shows it in red.
         self.error: str | None = None
         self.held: str | None = None  # "prev" or "next" while held down
+        self.hold_by: set[str] = set()  # "key" and/or "mouse" holding it
         self.repeat_in = 0.0  # seconds until its next repeat
-        # The information box keeps the last hovered term until something
-        # else needs the space, so the mouse can move in and scroll it.
-        self.sticky_term: str | None = None
-        self.scroll = 0
-        self.max_scroll = 0
-        self.info_key: tuple[str | None, str] | None = None
         self._enter(_State.READY)
         self._rebuild()
 
     # -- state -------------------------------------------------------------
 
     def _enter(self, state: _State) -> None:
-        self.state, self.error, self.sticky_term = state, None, None
+        self.state, self.error = state, None
         editable = {
             _State.READY: set(self.fields),
             _State.PAUSED: {"interval"},
@@ -195,20 +199,23 @@ class _App:
             self.x, self.y, self.history, self.true_beta, self.fonts
         )
 
-    def _commit_focused(self) -> None:
+    def _commit_focused(self) -> bool:
+        """Commit the field being edited; return True if it was rejected."""
         for name, f in self.fields.items():
             if f.focused:
                 self.error = f.commit()
                 if self.error is not None:
-                    self.sticky_term = None
-                elif name != "interval":
+                    return True
+                if name != "interval":
                     self._rebuild()
+        return False
 
     def _sync_buttons(self) -> None:
         """Label the play button and enable only the actions possible now."""
         b, state = self.buttons, self.state
         b["play"].label = _PLAY_LABEL[state]
-        b["play"].enabled = state is not _State.DONE
+        invalid = any(f.invalid for f in self.fields.values())
+        b["play"].enabled = state is not _State.DONE and not invalid
         b["prev"].enabled = (
             state in (_State.PAUSED, _State.DONE) and self.step > 0
         )
@@ -230,8 +237,16 @@ class _App:
         elif action == "reset":
             self._enter(_State.READY)
         elif action in ("prev", "next") and self._nudge(action):
+            if self.held != action:
+                self.hold_by = set()
             self.held, self.repeat_in = action, _REPEAT_DELAY
         return True
+
+    def _release(self, source: str) -> None:
+        """Stop holding by ``source``; the repeat ends when nothing holds."""
+        self.hold_by.discard(source)
+        if not self.hold_by:
+            self.held = None
 
     def _nudge(self, action: str) -> bool:
         """Step once for ``prev``/``next``; return False if it can't now."""
@@ -267,30 +282,30 @@ class _App:
         if event.type == pygame.QUIT:
             return False
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if not pygame.Rect(_INFO_RECT).collidepoint(event.pos):
-                self.sticky_term = None
-            self._commit_focused()
+            if self.buttons["quit"].contains(event.pos):
+                return False  # quitting needs no valid entry
+            if self._commit_focused():
+                return True  # keep the rejected entry in view; don't act
             self._sync_buttons()
             for action, button in self.buttons.items():
                 if button.contains(event.pos):
-                    return self._act(action)
+                    keep_open = self._act(action)
+                    if self.held == action:
+                        self.hold_by.add("mouse")
+                    return keep_open
             for f in self.fields.values():
                 if f.enabled and f.contains(event.pos):
                     f.focus()
             return True
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            self.held = None
-            return True
-        if event.type == pygame.MOUSEWHEEL:
-            if pygame.Rect(_INFO_RECT).collidepoint(pygame.mouse.get_pos()):
-                self.scroll -= event.y * _SCROLL_STEP  # wheel up: y > 0
-                self.scroll = max(0, min(self.scroll, self.max_scroll))
+            self._release("mouse")
             return True
         if event.type == pygame.KEYUP and keys.get(event.key) == self.held:
-            self.held = None
+            self._release("key")
             return True
         if event.type == pygame.WINDOWFOCUSLOST:
-            self.held = None  # its key-up would go to another window
+            # Key-ups and mouse-ups now go to another window.
+            self.held, self.hold_by = None, set()
             return True
         if event.type != pygame.KEYDOWN:
             return True
@@ -302,23 +317,41 @@ class _App:
                 return True
             if event.key == pygame.K_ESCAPE:
                 focused.cancel()
+                self.error = None
                 return True
             if focused.edit(event):
                 return True
-            self._commit_focused()  # any other key: commit, then act on it
+            if event.key == pygame.K_q:
+                return False  # quitting needs no valid entry
+            # Any other key: commit, then act on it unless it was rejected.
+            if self._commit_focused():
+                return True
 
         action = keys.get(event.key)
-        return True if action is None else self._act(action)
+        if action is None:
+            return True
+        keep_open = self._act(action)
+        if self.held == action:
+            self.hold_by.add("key")
+        return keep_open
 
     def update(self, dt: float) -> None:
         """Advance the run by the time ``dt`` (seconds) since last frame."""
+        import pygame
+
+        if (
+            self.held is not None
+            and "mouse" in self.hold_by
+            and not self.buttons[self.held].contains(pygame.mouse.get_pos())
+        ):
+            self._release("mouse")  # the cursor slid off the button
         if self.held is not None:
             self.repeat_in -= dt
             while self.held is not None and self.repeat_in <= 0.0:
                 if self._nudge(self.held):
                     self.repeat_in += _REPEAT_EVERY
-                else:
-                    self.held = None  # reached either end of the run
+                else:  # reached either end of the run
+                    self.held, self.hold_by = None, set()
         if self.state is not _State.RUNNING:
             return
         interval = self.fields["interval"].value
@@ -331,183 +364,109 @@ class _App:
 
     # -- drawing -------------------------------------------------------------
 
-    def _message(self) -> tuple[str, Color]:
-        if self.error:
-            return self.error, ERROR
-        h = self.history
-        messages = {
-            _State.READY: "Set the initial β0 and β1, the number of steps "
-            "and the learning rate, then press Start (p).",
-            _State.RUNNING: "Running. Press Pause (p) to stop and step "
-            "through the run.",
-            _State.PAUSED: "Paused. Step with ← and →; hold to keep going. "
-            "You can change the time interval; it applies when you resume.",
-        }
-        if self.state is not _State.DONE:
-            return messages[self.state], TEXT
-        if h.diverged:
-            text = (
-                f"Diverged at step {h.n_steps}: the learning rate is too "
-                "large. Press Reset (r) and lower it."
-            )
-            return text, ERROR
-        text = (
-            f"Finished {h.n_steps} steps. The estimate converges to the "
-            "least-squares fit, which sits off the true line because the "
-            "data are noisy."
-        )
-        return text, TEXT
-
     def _value_cell(
-        self, surface: pygame.Surface, row: str, text: str
+        self,
+        surface: pygame.Surface,
+        row: str,
+        text: str,
+        color: Color = TEXT,
     ) -> None:
         """A read-only value, boxed, right-aligned to the Current column;
         it grows leftward if the text is wide."""
         import pygame
 
         right = _COLS["current"] + _CELL_W
-        width = max(_CELL_W, self.fonts.small.size(text)[0] + 16)
+        width = max(_CELL_W, self.fonts.small.size(text)[0] + 12)
         rect = pygame.Rect(right - width, _ROWS[row], width, _CELL_H)
-        pygame.draw.rect(surface, GRID, rect, width=1, border_radius=4)
+        border = ERROR if color == ERROR else GRID
+        pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
         draw_text(
-            surface, text, (rect.right - 8, rect.centery), self.fonts.small,
-            TEXT, "midright",
+            surface, text, (rect.right - 6, rect.centery), self.fonts.small,
+            color, "midright",
         )
 
     def _draw_settings(self, surface: pygame.Surface) -> None:
         import pygame
 
         fonts, h, step = self.fonts, self.history, self.step
+        # Changing values: dark grey before Start, then orange (red if the
+        # run diverged).
+        if self.state is _State.READY:
+            live = TEXT
+        else:
+            live = ERROR if h.diverged else _LIVE
         for name in _BOXES:
             pygame.draw.rect(
                 surface, GRID, _box_rect(name), width=1, border_radius=4
             )
-
-        def header(text: str, col: str, row: str) -> None:
-            draw_text(
-                surface, text, (_COLS[col] + _CELL_W // 2, _ROWS[row] - 6),
-                fonts.small, MUTED, "midbottom",
-            )
+        for text, top in _TITLES.values():
+            draw_text(surface, text, (_COLS["true"], top), fonts.small, TEXT)
 
         def label(text: str, row: str, dy: int = 0) -> None:
             mid = _ROWS[row] + _CELL_H // 2 + dy
             draw_text(surface, text, (_TEXT_X, mid), fonts.small, MUTED,
                       "midleft")
 
-        # Parameters: true / init / current β.
+        # Parameters (p2.a): true / init / current β.
         for text, col in (("True", "true"), ("Init", "init"),
                           ("Current", "current")):
-            header(text, col, "beta0")
+            draw_text(
+                surface, text,
+                (_COLS[col] + _CELL_W // 2, _ROWS["beta0"] - 4),
+                fonts.small, MUTED, "midbottom",
+            )
         for i, row in enumerate(("beta0", "beta1")):
             mid = _ROWS[row] + _CELL_H // 2
             draw_text(
-                surface, f"β{i}", (_TEXT_X, mid), fonts.body, TEXT, "midleft"
+                surface, f"β{i}", (_TEXT_X, mid), fonts.small, TEXT, "midleft"
             )
-            for col, value in (
-                ("true", self.true_beta[i]),
-                ("current", h.beta[i, step]),
+            for col, value, color in (
+                ("true", self.true_beta[i], TEXT),
+                ("current", h.beta[i, step], live),
             ):
                 rect = pygame.Rect(_COLS[col], _ROWS[row], _CELL_W, _CELL_H)
                 pygame.draw.rect(surface, GRID, rect, width=1, border_radius=4)
+                text = _fit_number(value, fonts.small, _CELL_W - 12)
                 draw_text(
-                    surface, f"{value:.4g}", (rect.right - 8, rect.centery),
-                    fonts.small, TEXT, "midright",
+                    surface, text, (rect.right - 6, rect.centery),
+                    fonts.small, color, "midright",
                 )
 
-        # Hyperparameters, visualization settings and cost function value.
-        header("Total", "init", "steps")
-        header("Current", "current", "steps")
-        label("Number of steps", "steps")
-        self._value_cell(surface, "steps", str(step))
+        # Hyperparameters (p2.b) and visualization settings (p2.c).
+        label("Total iterating steps", "steps")
         label("Learning rate", "lr")
-        label("Time interval", "interval", -9)
-        label("between steps (s)", "interval", 9)
-        label("Cost function value", "cost")
-        self._value_cell(surface, "cost", f"{h.loss[0, step]:.6g}")
+        label("Time interval", "interval", -8)
+        label("between steps (s)", "interval", 8)
         for f in self.fields.values():
             f.draw(surface, fonts.small)
+
+        # Status (p2.d): where the run is, and its cost. A diverged run
+        # stops early, so it shows in red against the steps requested.
+        total = int(self.fields["steps"].value)
+        draw_text(
+            surface, "Current",
+            (_COLS["current"] + _CELL_W // 2, _ROWS["step_now"] - 4),
+            fonts.small, MUTED, "midbottom",
+        )
+        label("Iterating step", "step_now")
+        self._value_cell(surface, "step_now", f"{step}/{total}", live)
+        label("Cost function value", "cost")
+        self._value_cell(surface, "cost", f"{h.loss[0, step]:.6g}", live)
 
         self._sync_buttons()
         mouse = pygame.mouse.get_pos()
         for button in self.buttons.values():
             button.draw(surface, fonts.tiny, button.contains(mouse))
 
-    def _draw_info(self, surface: pygame.Surface) -> None:
-        """The information box: the sticky term's explanation, else the
-        status message, clipped and scrolled."""
-        import pygame
-
-        fonts = self.fonts
-        rect = pygame.Rect(_INFO_RECT)
-        pad = 14
-        inner = rect.inflate(-2 * pad, -2 * pad)
-        term = None if self.error else self.sticky_term
-        if term is not None:
-            body, color = _GLOSSARY[term], TEXT
-        else:
-            body, color = self._message()
-        key = (term, body)
-        if key != self.info_key:
-            self.info_key, self.scroll = key, 0
-
-        # (text, font, colour, line height) top to bottom.
-        lines: list[tuple[str, pygame.font.Font, Color, int]] = []
-        if term is not None:
-            lines.append((term, fonts.title, TEXT, 28))
-        lines += [
-            (line, fonts.small, color, 18)
-            for line in wrap_text(body, fonts.small, inner.w - 8)
-        ]
-        if term is None:
-            lines.append(("", fonts.small, MUTED, 10))
-            lines += [
-                (line, fonts.small, MUTED, 18)
-                for line in wrap_text(_HINT, fonts.small, inner.w - 8)
-            ]
-        height = sum(step for *_, step in lines)
-        self.max_scroll = max(0, height - inner.h)
-        self.scroll = max(0, min(self.scroll, self.max_scroll))
-
-        pygame.draw.rect(surface, PANEL, rect, border_radius=4)
-        pygame.draw.rect(surface, GRID, rect, width=1, border_radius=4)
-        surface.set_clip(inner)
-        top = inner.top - self.scroll
-        for text, font, line_color, step in lines:
-            draw_text(surface, text, (inner.left, top), font, line_color)
-            top += step
-        surface.set_clip(None)
-        if self.max_scroll:  # thin bar: visible share and position
-            track = pygame.Rect(rect.right - 6, inner.top, 2, inner.h)
-            bar_h = max(12, inner.h * inner.h // height)
-            bar_top = track.top + (inner.h - bar_h) * self.scroll // max(
-                self.max_scroll, 1
-            )
-            pygame.draw.rect(surface, GRID, track)
-            pygame.draw.rect(surface, MUTED, (track.left, bar_top, 2, bar_h))
-
     def draw(self, surface: pygame.Surface) -> None:
         """Render the whole window."""
-        import pygame
-
         surface.fill(BG)
-        labels = self.scene.draw(surface, self.step)
-        term = _hovered_term(labels, pygame.mouse.get_pos())
-        if term is not None:
-            self.sticky_term = term
+        draw_text(
+            surface, _HEADING, (WINDOW[0] // 2, 30), self.fonts.heading,
+            TEXT, "midtop",
+        )
+        self.scene.draw(surface, self.step)
         self._draw_settings(surface)
-        self._draw_info(surface)
-
-
-def _hovered_term(
-    labels: list[tuple[str, pygame.Rect]], pos: tuple[int, int]
-) -> str | None:
-    """The glossary term in the label under ``pos``, if there is one."""
-    for text, rect in labels:
-        if rect.collidepoint(pos):
-            for term in _GLOSSARY:
-                if re.search(rf"\b{re.escape(term)}\b", text):
-                    return term
-    return None
 
 
 def animate(
