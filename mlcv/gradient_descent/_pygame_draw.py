@@ -38,11 +38,12 @@ FONT_BOLD = _FONT_DIR / "JetBrainsMonoNL-Bold.ttf"
 
 @dataclass(frozen=True)
 class Fonts:
-    """The three font sizes used for body text, ticks and titles."""
+    """The font sizes used for body text, ticks, titles and button labels."""
 
     body: pygame.font.Font
     small: pygame.font.Font
     title: pygame.font.Font
+    tiny: pygame.font.Font
 
     @classmethod
     def default(cls) -> Fonts:
@@ -53,6 +54,7 @@ class Fonts:
             body=pygame.font.Font(FONT_REGULAR, 13),
             small=pygame.font.Font(FONT_REGULAR, 11),
             title=pygame.font.Font(FONT_BOLD, 15),
+            tiny=pygame.font.Font(FONT_REGULAR, 10),
         )
 
 
@@ -161,11 +163,13 @@ def draw_text(
     font: pygame.font.Font,
     color: Color = TEXT,
     anchor: str = "topleft",
-) -> None:
+) -> pygame.Rect:
     """Blit ``text`` with its ``anchor`` point (a pygame.Rect attribute
-    name such as ``"midtop"``) placed at ``pos``."""
+    name such as ``"midtop"``) placed at ``pos``; return where it went."""
     img = font.render(text, True, color)
-    surface.blit(img, img.get_rect(**{anchor: pos}))
+    rect = img.get_rect(**{anchor: pos})
+    surface.blit(img, rect)
+    return rect
 
 
 def wrap_text(text: str, font: pygame.font.Font, width: int) -> list[str]:
@@ -212,7 +216,7 @@ def draw_axes(
     ylabel: str,
     grid: bool,
     log_v: bool = False,
-) -> None:
+) -> list[tuple[str, pygame.Rect]]:
     """Draw the frame, ticks, optional grid lines, title and axis labels.
 
     Parameters
@@ -230,6 +234,11 @@ def draw_axes(
     log_v : bool
         If True, the vertical data are ``log10`` values: ticks go at powers
         of ten and are labelled with the original values.
+
+    Returns
+    -------
+    list of (str, pygame.Rect)
+        The title and axis labels with the pixel area each occupies.
     """
     import pygame
 
@@ -256,19 +265,20 @@ def draw_axes(
         draw_text(surface, text, (left - 8, py), fonts.small, MUTED, "midright")
         widest = max(widest, fonts.small.size(text)[0])
     pygame.draw.rect(surface, GRID, rect, width=1)
-    draw_text(
+    title_rect = draw_text(
         surface, title, (left + width // 2, top - 32), fonts.title, TEXT,
         "midtop",
     )
-    draw_text(
+    xlabel_rect = draw_text(
         surface, xlabel, (left + width // 2, rect.bottom + 26), fonts.body,
         MUTED, "midtop",
     )
     label = pygame.transform.rotate(fonts.body.render(ylabel, True, MUTED), 90)
-    surface.blit(
-        label,
-        label.get_rect(midright=(left - 14 - widest, top + height // 2)),
+    ylabel_rect = label.get_rect(
+        midright=(left - 14 - widest, top + height // 2)
     )
+    surface.blit(label, ylabel_rect)
+    return [(title, title_rect), (xlabel, xlabel_rect), (ylabel, ylabel_rect)]
 
 
 def dashed_line(
@@ -293,3 +303,168 @@ def dashed_line(
         a = (x0 + ux * s, y0 + uy * s)
         b = (x0 + ux * e, y0 + uy * e)
         pygame.draw.line(surface, color, a, b, width)
+
+
+def _swatch(
+    surface: pygame.Surface, kind: str, color: Color, mid: tuple[int, int]
+) -> None:
+    """Draw a 20 px legend mark of ``kind`` centred at ``mid``."""
+    import pygame
+
+    x, y = mid
+    if kind == "line":
+        pygame.draw.line(surface, color, (x - 10, y), (x + 10, y), 3)
+    elif kind == "dashed":
+        dashed_line(surface, color, (x - 10, y), (x + 10, y), 4, 2)
+    elif kind == "dot":
+        pygame.draw.circle(surface, color, (x, y), 4)
+    elif kind == "cross":
+        for dy in (5, -5):
+            pygame.draw.line(
+                surface, color, (x - 5, y - dy), (x + 5, y + dy), 2
+            )
+    elif kind == "arrow":
+        pygame.draw.line(surface, color, (x - 10, y), (x + 6, y), 2)
+        pygame.draw.circle(surface, color, (x + 7, y), 3)
+    else:
+        raise ValueError(f"unknown legend mark: {kind!r}")
+
+
+_LEGEND_PAD, _LEGEND_MARK = 8, 20
+
+
+def legend_size(
+    fonts: Fonts, items: list[tuple[str, Color, str]]
+) -> tuple[int, int]:
+    """``(width, height)`` in pixels of :func:`draw_legend`'s box."""
+    row = fonts.small.get_linesize() + 4
+    text_w = max(fonts.small.size(t)[0] for *_, t in items)
+    width = 2 * _LEGEND_PAD + _LEGEND_MARK + 8 + text_w
+    return width, 2 * _LEGEND_PAD + row * len(items) - 4
+
+
+def legend_corner(
+    vp: Viewport,
+    size: tuple[int, int],
+    marks: list[tuple[int, int]],
+    corners: tuple[str, ...] = ("bottomleft", "topleft", "bottomright"),
+    avoid: list[pygame.Rect] | None = None,
+) -> tuple[int, int]:
+    """Top-left pixel for a legend box in the emptiest corner of ``vp``.
+
+    Corners are tried in order and the first one covering the fewest
+    ``marks`` (pixel positions of plotted data) wins, so the earlier
+    corners are preferred on ties, like matplotlib's ``loc="best"``.
+    A corner whose box would overlap a rectangle in ``avoid`` is used only
+    if every corner does.
+
+    Parameters
+    ----------
+    vp : Viewport
+        Panel the legend goes in.
+    size : tuple of int
+        ``(width, height)`` of the legend box.
+    marks : list of tuple of int
+        Pixel positions the legend should avoid covering.
+    corners : tuple of str
+        Candidate corners, as pygame.Rect attribute names.
+    avoid : list of pygame.Rect, optional
+        Other boxes in the panel, such as a readout, not to overlap.
+
+    Returns
+    -------
+    tuple of int
+        The legend's top-left pixel.
+    """
+    import pygame
+
+    inner = pygame.Rect(vp.rect).inflate(-16, -16)
+    best, best_score = None, (math.inf, math.inf)
+    for corner in corners:
+        box = pygame.Rect((0, 0), size)
+        setattr(box, corner, getattr(inner, corner))
+        clash = box.inflate(8, 8).collidelist(avoid or []) != -1
+        count = sum(box.inflate(8, 8).collidepoint(p) for p in marks)
+        if (clash, count) < best_score:
+            best, best_score = box.topleft, (clash, count)
+    assert best is not None
+    return best
+
+
+def draw_legend(
+    surface: pygame.Surface,
+    fonts: Fonts,
+    topleft: tuple[int, int],
+    items: list[tuple[str, Color, str]],
+) -> list[tuple[str, pygame.Rect]]:
+    """Draw a boxed legend whose top-left corner is at ``topleft``.
+
+    Parameters
+    ----------
+    surface : pygame.Surface
+        Target surface.
+    fonts : Fonts
+        ``fonts.small`` is used for the entries.
+    topleft : tuple of int
+        Pixel position of the box's top-left corner, e.g. from
+        :func:`legend_corner`.
+    items : list of (str, Color, str)
+        ``(kind, color, text)`` per entry, top to bottom; ``kind`` is one
+        of ``"line"``, ``"dashed"``, ``"dot"``, ``"cross"``, ``"arrow"``.
+
+    Returns
+    -------
+    list of (str, pygame.Rect)
+        Each entry's text with the pixel area it occupies.
+    """
+    import pygame
+
+    pad, mark, row = _LEGEND_PAD, _LEGEND_MARK, fonts.small.get_linesize() + 4
+    box = pygame.Rect(topleft, legend_size(fonts, items))
+    # Slightly see-through, so data under the legend stays faintly visible.
+    backing = pygame.Surface(box.size, pygame.SRCALPHA)
+    backing.fill((*PANEL, 225))
+    surface.blit(backing, box)
+    pygame.draw.rect(surface, GRID, box, width=1)
+    labels = []
+    for i, (kind, color, text) in enumerate(items):
+        mid_y = box.top + pad + row * i + (row - 4) // 2
+        _swatch(surface, kind, color, (box.left + pad + mark // 2, mid_y))
+        rect = draw_text(
+            surface, text, (box.left + pad + mark + 8, mid_y), fonts.small,
+            TEXT, "midleft",
+        )
+        labels.append((text, rect))
+    return labels
+
+
+def readout_size(fonts: Fonts, lines: list[str]) -> tuple[int, int]:
+    """``(width, height)`` in pixels of :func:`draw_readout`'s box."""
+    pad, row = 8, fonts.small.get_linesize() + 2
+    width = 2 * pad + max(fonts.small.size(t)[0] for t in lines)
+    return width, 2 * pad + row * len(lines) - 2
+
+
+def draw_readout(
+    surface: pygame.Surface,
+    fonts: Fonts,
+    topright: tuple[int, int],
+    lines: list[str],
+) -> list[tuple[str, pygame.Rect]]:
+    """Draw ``lines`` in a small box whose top-right corner is at
+    ``topright``; return each line with the pixel area it occupies."""
+    import pygame
+
+    pad, row = 8, fonts.small.get_linesize() + 2
+    box = pygame.Rect((0, 0), readout_size(fonts, lines))
+    box.topright = topright
+    backing = pygame.Surface(box.size, pygame.SRCALPHA)
+    backing.fill((*PANEL, 225))
+    surface.blit(backing, box)
+    pygame.draw.rect(surface, GRID, box, width=1)
+    return [
+        (t, draw_text(
+            surface, t, (box.left + pad, box.top + pad + row * i), fonts.small
+        ))
+        for i, t in enumerate(lines)
+    ]

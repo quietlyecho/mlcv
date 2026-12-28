@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import pygame
 
 from mlcv.gradient_descent._pygame_draw import WINDOW
-from mlcv.gradient_descent.animation import _App
+from mlcv.gradient_descent.animation import _INFO_RECT, _App
 from mlcv.gradient_descent.core import make_data
 
 TRUE_BETA = (-1.0, 2.0)
@@ -68,7 +68,7 @@ def main() -> None:
     pygame.init()
     screen = pygame.display.set_mode(WINDOW)
     real_mouse = pygame.mouse.get_pos
-    pygame.mouse.get_pos = lambda: (0, 0)  # keep the mouse off the button
+    pygame.mouse.get_pos = lambda: (0, 0)  # keep the mouse off the buttons
 
     def shot(app: _App, name: str) -> None:
         app.draw(screen)
@@ -87,7 +87,7 @@ def main() -> None:
     shot(app, "3_invalid")
 
     app = new_app()
-    click(app, center(app.button.rect))
+    click(app, center(app.buttons["play"].rect))
     app.update(2.05)
     key(app, pygame.K_p)
     shot(app, "4_paused")
@@ -96,13 +96,25 @@ def main() -> None:
     shot(app, "5_done")
 
     app = new_app(n_steps=300, lr=0.005)
-    click(app, center(app.button.rect))
+    click(app, center(app.buttons["play"].rect))
     app.update(100.0)
     shot(app, "6_diverged")
 
     app = new_app()
-    pygame.mouse.get_pos = lambda: center(app.button.rect)
+    pygame.mouse.get_pos = lambda: center(app.buttons["play"].rect)
     shot(app, "7_hover")
+
+    app = new_app()
+    click(app, center(app.buttons["play"].rect))
+    app.update(2.05)
+    key(app, pygame.K_p)
+    title = dict(app.scene.draw(screen, app.step))["RSS contours"]
+    pygame.mouse.get_pos = lambda: title.center
+    shot(app, "8_help")
+
+    # The explanation stays while the mouse moves into the info box.
+    pygame.mouse.get_pos = lambda: center(_INFO_RECT)
+    shot(app, "9_help_sticky")
 
     pygame.mouse.get_pos = real_mouse
     pygame.quit()

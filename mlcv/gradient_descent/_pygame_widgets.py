@@ -131,8 +131,10 @@ class NumberField:
         rect = pygame.Rect(self.rect)
         if self.enabled:
             pygame.draw.rect(surface, PANEL, rect, border_radius=4)
-            border = _ACCENT if self.focused else GRID
-            pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
+            border = _ACCENT if self.focused else MUTED
+        else:
+            border = GRID  # a faint outline: still a box, but read-only
+        pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
         text = self.text if self.focused else self.display()
         color = TEXT if self.enabled else MUTED
         right = (rect.right - 8, rect.centery)
@@ -153,17 +155,23 @@ class Button:
     rect : tuple of int
         ``(left, top, width, height)`` in pixels.
     label : str
-        Text shown on the button.
+        Text shown on the button; ``"\\n"`` starts a new line.
+    primary : bool
+        Filled dark grey (the main action) rather than outlined.
+    enabled : bool
+        Whether clicking does anything; disabled buttons are greyed out.
     """
 
     rect: tuple[int, int, int, int]
     label: str
+    primary: bool = False
+    enabled: bool = True
 
     def contains(self, pos: tuple[int, int]) -> bool:
-        """Whether pixel ``pos`` lies inside the button."""
+        """Whether pixel ``pos`` lies inside an enabled button."""
         import pygame
 
-        return pygame.Rect(self.rect).collidepoint(pos)
+        return self.enabled and pygame.Rect(self.rect).collidepoint(pos)
 
     def draw(
         self,
@@ -171,10 +179,26 @@ class Button:
         font: pygame.font.Font,
         hovered: bool = False,
     ) -> None:
-        """Draw the button: dark grey, turning accent orange on hover."""
+        """Draw the button; hovering an enabled one turns it accent orange."""
         import pygame
 
         rect = pygame.Rect(self.rect)
-        fill, ink = (_ACCENT, _ON_ACCENT) if hovered else (_BUTTON, PANEL)
+        hovered = hovered and self.enabled
+        if hovered:
+            fill, border, ink = _ACCENT, _ACCENT, _ON_ACCENT
+        elif not self.enabled:
+            fill, border, ink = PANEL, GRID, MUTED
+        elif self.primary:
+            fill, border, ink = _BUTTON, _BUTTON, PANEL
+        else:
+            fill, border, ink = PANEL, MUTED, TEXT
         pygame.draw.rect(surface, fill, rect, border_radius=6)
-        draw_text(surface, self.label, rect.center, font, ink, "center")
+        pygame.draw.rect(surface, border, rect, width=1, border_radius=6)
+        lines = self.label.split("\n")
+        step = font.get_linesize()
+        top = rect.centery - step * (len(lines) - 1) // 2
+        for i, line in enumerate(lines):
+            draw_text(
+                surface, line, (rect.centerx, top + step * i), font, ink,
+                "center",
+            )

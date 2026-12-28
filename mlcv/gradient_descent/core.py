@@ -292,9 +292,13 @@ def least_squares_fit(x: FloatArray, y: FloatArray) -> FloatArray:
 
 
 def loss_window(
-    x: FloatArray, y: FloatArray, history: GDHistory, pad: float = 0.2
+    x: FloatArray,
+    y: FloatArray,
+    history: GDHistory,
+    pad: float = 0.2,
+    aspect: float = 1.0,
 ) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Square ``(beta0, beta1)`` window holding the path and the optimum.
+    """``(beta0, beta1)`` window holding the path and the optimum.
 
     Parameters
     ----------
@@ -304,16 +308,20 @@ def loss_window(
         Output of :func:`run_gradient_descent`.
     pad : float
         Margin on each side, as a fraction of the larger span.
+    aspect : float
+        Width / height of the panel the window is drawn in. The window
+        gets the same shape, widened along the longer side.
 
     Returns
     -------
     beta0_range, beta1_range : tuple of float
-        ``(low, high)`` limits of equal length on both axes.
+        ``(low, high)`` limits whose lengths are in the ratio ``aspect``.
 
     Notes
     -----
-    A square window plotted with equal aspect keeps the geometry honest:
-    each gradient step is then visibly perpendicular to the contour lines.
+    Matching the panel's shape gives both axes the same scale, which keeps
+    the geometry honest: each gradient step is then visibly perpendicular
+    to the contour lines.
     """
     # (2, T + 2): every beta on the path, then the least-squares beta.
     betas = np.concat([history.beta, least_squares_fit(x, y)], axis=1)
@@ -321,5 +329,6 @@ def loss_window(
     hi = betas.max(axis=1, keepdims=True)
     mid = 0.5 * (lo + hi)
     half = 0.5 * max((hi - lo).max().item(), 1.0) * (1.0 + 2.0 * pad)
+    half0, half1 = half * max(aspect, 1.0), half / min(aspect, 1.0)
     b0_mid, b1_mid = mid[0, 0].item(), mid[1, 0].item()
-    return (b0_mid - half, b0_mid + half), (b1_mid - half, b1_mid + half)
+    return (b0_mid - half0, b0_mid + half0), (b1_mid - half1, b1_mid + half1)

@@ -1,10 +1,10 @@
 ---
 name: gd-screenshots
 description: Render headless screenshots of every `mlcv gd` window state
-  (ready, editing, invalid input, paused, done, diverged, button hover) and
-  smoke-test the real CLI path. Use when asked to screenshot, check, or
-  visually verify the gradient-descent UI, e.g. after colour, font or layout
-  changes.
+  (ready, editing, invalid input, paused, done, diverged, button hover,
+  glossary help box) and smoke-test the real CLI path. Use when asked to
+  screenshot, check, or visually verify the gradient-descent UI, e.g. after
+  colour, font or layout changes.
 ---
 
 # Screenshots of the `mlcv gd` window
@@ -17,7 +17,7 @@ From the repository root:
 .venv/bin/python .claude/skills/gd-screenshots/shots.py .tmp/shots
 ```
 
-This writes `1_ready.png` … `7_hover.png` to `.tmp/shots/` (gitignored)
+This writes `1_ready.png` … `9_help_sticky.png` to `.tmp/shots/` (gitignored)
 and prints the app state behind each one. No window opens: SDL's "dummy"
 video driver draws into memory.
 
@@ -29,7 +29,9 @@ video driver draws into memory.
 | `4_paused.png` | paused at step 20 of 100 |
 | `5_done.png` | run finished |
 | `6_diverged.png` | `lr = 0.005`: run stops early as diverged |
-| `7_hover.png` | ready, mouse over the button |
+| `7_hover.png` | ready, mouse over the start (p) button |
+| `8_help.png` | paused, mouse over "RSS contours": glossary box shown |
+| `9_help_sticky.png` | then mouse moved into the info box: text stays |
 
 Then look at the PNGs (Claude: read them with the image-reading tool) and
 check that every element stays legible and distinguishable.
@@ -62,6 +64,6 @@ Add options after `'gd'` in `sys.argv` to test them, e.g.
 ## Maintenance
 
 `shots.py` uses internals of `mlcv/gradient_descent/animation.py`:
-`_App(...)`'s constructor arguments, `app.fields[...]`, `app.button`,
+`_App(...)`'s constructor arguments, `app.fields[...]`, `app.buttons[...]`,
 `handle`, `update`, `draw`, `state`, `step` and `error`. If those change,
 update the script to match.
