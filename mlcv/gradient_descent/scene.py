@@ -29,6 +29,7 @@ from mlcv.gradient_descent._pygame_draw import (
     draw_text,
     greys,
     padded,
+    polyline,
 )
 from mlcv.gradient_descent.core import (
     FloatArray,
@@ -172,18 +173,21 @@ class Scene:
         b0, b1 = h.beta[0, step], h.beta[1, step]
         t0, t1 = self.true_beta
         dashed_line(
-            surface, TRUE, vp.to_px(x0, t1 * x0 + t0),
-            vp.to_px(x1, t1 * x1 + t0),
+            surface, TRUE, vp.to_subpx(x0, t1 * x0 + t0),
+            vp.to_subpx(x1, t1 * x1 + t0),
         )
 
         # Fading trail of recent estimates, then residuals of the current one.
+        # The layer starts as fully transparent orange: smooth edges blend
+        # with what is below them, and the default (black) would grey them.
         overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        overlay.fill((*ESTIMATE, 0))
         for k, t in enumerate(range(max(0, step - 8), step)):
-            pygame.draw.line(
+            pygame.draw.aaline(
                 overlay,
                 (*ESTIMATE, 25 + 12 * k),
-                vp.to_px(x0, h.beta[1, t] * x0 + h.beta[0, t]),
-                vp.to_px(x1, h.beta[1, t] * x1 + h.beta[0, t]),
+                vp.to_subpx(x0, h.beta[1, t] * x0 + h.beta[0, t]),
+                vp.to_subpx(x1, h.beta[1, t] * x1 + h.beta[0, t]),
                 2,
             )
         for xi, yi in self.points:
@@ -193,12 +197,12 @@ class Scene:
             )
         surface.blit(overlay, (0, 0))
 
-        pygame.draw.line(
-            surface, ESTIMATE, vp.to_px(x0, b1 * x0 + b0),
-            vp.to_px(x1, b1 * x1 + b0), 3,
+        pygame.draw.aaline(
+            surface, ESTIMATE, vp.to_subpx(x0, b1 * x0 + b0),
+            vp.to_subpx(x1, b1 * x1 + b0), 3,
         )
         for xi, yi in self.points:
-            pygame.draw.circle(surface, DATA, vp.to_px(xi, yi), 4)
+            pygame.draw.aacircle(surface, DATA, vp.to_px(xi, yi), 4)
         surface.set_clip(None)
         draw_legend(
             surface, self.fonts.small, _DATA_LEGEND_RECT, _DATA_LEGEND,
@@ -217,29 +221,32 @@ class Scene:
         )
         surface.set_clip(pygame.Rect(vp.rect))
 
-        pygame.draw.circle(surface, TRUE, vp.to_px(*self.true_beta), 6)
-        pygame.draw.circle(surface, BG, vp.to_px(*self.true_beta), 6, 2)
+        pygame.draw.aacircle(surface, TRUE, vp.to_px(*self.true_beta), 6)
+        pygame.draw.aacircle(surface, BG, vp.to_px(*self.true_beta), 6, 2)
         cx, cy = vp.to_px(self.beta_star[0, 0], self.beta_star[1, 0])
         for dx, dy in ((7, 7), (7, -7)):
-            pygame.draw.line(
+            pygame.draw.aaline(
                 surface, MINIMUM, (cx - dx, cy - dy), (cx + dx, cy + dy), 3
             )
 
-        path = [vp.to_px(b0, b1) for b0, b1 in h.beta[:, : step + 1].T.tolist()]
-        if len(path) > 1:
-            pygame.draw.lines(surface, ESTIMATE, False, path, 2)
-        for p in path[:-1]:
-            pygame.draw.circle(surface, ESTIMATE, p, 2)
+        path = [
+            vp.to_subpx(b0, b1) for b0, b1 in h.beta[:, : step + 1].T.tolist()
+        ]
+        polyline(surface, ESTIMATE, path)
+        # One dot per pixel, however many steps share it.
+        dots = [(round(px), round(py)) for px, py in path]
+        for dot in set(dots[:-1]):
+            pygame.draw.aacircle(surface, ESTIMATE, dot, 2)
 
         # Preview of the next update, beta - lr * grad.
         if step < h.n_steps:
             nxt = h.beta[:, [step]] - h.lr * h.grad[:, [step]]  # (2, 1)
             tip = vp.to_px(nxt[0, 0], nxt[1, 0])
-            pygame.draw.line(surface, TEXT, path[-1], tip, 2)
-            pygame.draw.circle(surface, TEXT, tip, 3)
+            pygame.draw.aaline(surface, TEXT, dots[-1], tip, 2)
+            pygame.draw.aacircle(surface, TEXT, tip, 3)
 
-        pygame.draw.circle(surface, ESTIMATE, path[-1], 6)
-        pygame.draw.circle(surface, TEXT, path[-1], 6, 2)
+        pygame.draw.aacircle(surface, ESTIMATE, dots[-1], 6)
+        pygame.draw.aacircle(surface, TEXT, dots[-1], 6, 2)
         surface.set_clip(None)
         draw_legend(
             surface, self.fonts.tiny, _CONTOUR_LEGEND_RECT, _CONTOUR_LEGEND
@@ -266,9 +273,11 @@ class Scene:
             MINIMUM, "bottomright",
         )
 
-        points = [vp.to_px(t, self.log_loss[0, t]) for t in range(step + 1)]
-        if len(points) > 1:
-            pygame.draw.lines(surface, ESTIMATE, False, points, 2)
-        pygame.draw.circle(surface, ESTIMATE, points[-1], 4)
+        log_loss = self.log_loss[0, : step + 1].tolist()
+        polyline(
+            surface, ESTIMATE,
+            [vp.to_subpx(t, value) for t, value in enumerate(log_loss)],
+        )
+        pygame.draw.aacircle(surface, ESTIMATE, vp.to_px(step, log_loss[-1]), 4)
         surface.set_clip(None)
         draw_legend(surface, self.fonts.tiny, _LOSS_LEGEND_RECT, _LOSS_LEGEND)
