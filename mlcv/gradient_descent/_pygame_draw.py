@@ -38,11 +38,13 @@ FONT_BOLD = _FONT_DIR / "JetBrainsMonoNL-Bold.ttf"
 
 @dataclass(frozen=True)
 class Fonts:
-    """The three font sizes used for body text, ticks and titles."""
+    """Font sizes for body, ticks, titles, buttons and the heading."""
 
     body: pygame.font.Font
     small: pygame.font.Font
     title: pygame.font.Font
+    tiny: pygame.font.Font
+    heading: pygame.font.Font
 
     @classmethod
     def default(cls) -> Fonts:
@@ -53,6 +55,8 @@ class Fonts:
             body=pygame.font.Font(FONT_REGULAR, 13),
             small=pygame.font.Font(FONT_REGULAR, 11),
             title=pygame.font.Font(FONT_BOLD, 15),
+            tiny=pygame.font.Font(FONT_REGULAR, 10),
+            heading=pygame.font.Font(FONT_BOLD, 18),
         )
 
 
@@ -79,9 +83,11 @@ class Viewport:
         px = left + (u - u0) / (u1 - u0) * width
         py = top + (1.0 - (v - v0) / (v1 - v0)) * height
         lim = COORD_LIMIT
+        # Plain min/max: np.clip on single numbers is ~5 µs per call, and
+        # this runs for every path point on every frame.
         return (
-            int(np.clip(round(px), -lim, lim)),
-            int(np.clip(round(py), -lim, lim)),
+            min(max(round(px), -lim), lim),
+            min(max(round(py), -lim), lim),
         )
 
 
@@ -161,37 +167,13 @@ def draw_text(
     font: pygame.font.Font,
     color: Color = TEXT,
     anchor: str = "topleft",
-) -> None:
+) -> pygame.Rect:
     """Blit ``text`` with its ``anchor`` point (a pygame.Rect attribute
-    name such as ``"midtop"``) placed at ``pos``."""
+    name such as ``"midtop"``) placed at ``pos``; return where it went."""
     img = font.render(text, True, color)
-    surface.blit(img, img.get_rect(**{anchor: pos}))
-
-
-def wrap_text(text: str, font: pygame.font.Font, width: int) -> list[str]:
-    """Split ``text`` into lines no wider than ``width`` pixels.
-
-    Parameters
-    ----------
-    text : str
-        Text to wrap; it is split on spaces only.
-    font : pygame.font.Font
-        Font used to measure the text.
-    width : int
-        Maximum line width in pixels.
-
-    Returns
-    -------
-    list of str
-        The lines, in order.
-    """
-    lines: list[str] = []
-    for word in text.split():
-        if lines and font.size(f"{lines[-1]} {word}")[0] <= width:
-            lines[-1] = f"{lines[-1]} {word}"
-        else:
-            lines.append(word)
-    return lines
+    rect = img.get_rect(**{anchor: pos})
+    surface.blit(img, rect)
+    return rect
 
 
 def _log_ticks(lo: float, hi: float) -> list[tuple[float, str]]:
@@ -212,6 +194,8 @@ def draw_axes(
     ylabel: str,
     grid: bool,
     log_v: bool = False,
+    bounds: tuple[int, int, int, int] | None = None,
+    label_font: pygame.font.Font | None = None,
 ) -> None:
     """Draw the frame, ticks, optional grid lines, title and axis labels.
 
@@ -230,24 +214,34 @@ def draw_axes(
     log_v : bool
         If True, the vertical data are ``log10`` values: ticks go at powers
         of ten and are labelled with the original values.
+    bounds : tuple of int, optional
+        ``(left, top, width, height)`` of the enclosing panel. Tick and axis
+        labels are shifted inward so they never cross its edges.
+    label_font : pygame.font.Font, optional
+        Font for the axis names; ``fonts.body`` if not given.
     """
     import pygame
 
+    label_font = label_font or fonts.body
+
     left, top, width, height = vp.rect
     rect = pygame.Rect(vp.rect)
-    for u in nice_ticks(*vp.u_range):
+    inside = pygame.Rect(bounds or surface.get_rect()).inflate(-8, -8)
+    u_ticks = nice_ticks(*vp.u_range)
+    for u, text in zip(u_ticks, _tick_texts(u_ticks), strict=True):
         px, _ = vp.to_px(u, vp.v_range[0])
         if grid:
             pygame.draw.line(surface, GRID, (px, top), (px, rect.bottom))
-        draw_text(
-            surface, f"{u:g}", (px, rect.bottom + 6), fonts.small, MUTED,
-            "midtop",
-        )
-    v_ticks = (
-        _log_ticks(*vp.v_range)
-        if log_v
-        else [(v, f"{v:g}") for v in nice_ticks(*vp.v_range)]
-    )
+        tick = pygame.Rect((0, 0), fonts.small.size(text))
+        tick.midtop = (px, rect.bottom + 6)
+        tick.right = min(tick.right, inside.right)
+        tick.left = max(tick.left, inside.left)
+        draw_text(surface, text, tick.topleft, fonts.small, MUTED)
+    if log_v:
+        v_ticks = _log_ticks(*vp.v_range)
+    else:
+        v_values = nice_ticks(*vp.v_range)
+        v_ticks = list(zip(v_values, _tick_texts(v_values), strict=True))
     widest = 0
     for v, text in v_ticks:
         _, py = vp.to_px(vp.u_range[0], v)
@@ -261,14 +255,29 @@ def draw_axes(
         "midtop",
     )
     draw_text(
-        surface, xlabel, (left + width // 2, rect.bottom + 26), fonts.body,
+        surface, xlabel, (left + width // 2, rect.bottom + 26), label_font,
         MUTED, "midtop",
     )
-    label = pygame.transform.rotate(fonts.body.render(ylabel, True, MUTED), 90)
-    surface.blit(
-        label,
-        label.get_rect(midright=(left - 14 - widest, top + height // 2)),
+    label = pygame.transform.rotate(label_font.render(ylabel, True, MUTED), 90)
+    label_rect = label.get_rect(
+        midright=(left - 14 - widest, top + height // 2)
     )
+    label_rect.left = max(label_rect.left, inside.left)
+    surface.blit(label, label_rect)
+
+
+def _tick_texts(values: list[float]) -> list[str]:
+    """Labels for one axis's ticks, kept short and in one style: if any
+    plain label is over 6 characters, all use ``-1.5e5``-style notation."""
+    plain = [f"{v:g}" for v in values]
+    if all(len(t) <= 6 for t in plain):
+        return plain
+    texts = []
+    for v in values:
+        mantissa, exponent = f"{v:.2e}".split("e")
+        mantissa = mantissa.rstrip("0").rstrip(".")
+        texts.append("0" if v == 0 else f"{mantissa}e{int(exponent)}")
+    return texts
 
 
 def dashed_line(
@@ -293,3 +302,103 @@ def dashed_line(
         a = (x0 + ux * s, y0 + uy * s)
         b = (x0 + ux * e, y0 + uy * e)
         pygame.draw.line(surface, color, a, b, width)
+
+
+def _swatch(
+    surface: pygame.Surface, kind: str, color: Color, mid: tuple[int, int]
+) -> None:
+    """Draw a 20 px legend mark of ``kind`` centred at ``mid``."""
+    import pygame
+
+    x, y = mid
+    if kind == "line":
+        pygame.draw.line(surface, color, (x - 10, y), (x + 10, y), 3)
+    elif kind == "dashed":
+        dashed_line(surface, color, (x - 10, y), (x + 10, y), 4, 2)
+    elif kind == "dot":
+        pygame.draw.circle(surface, color, (x, y), 4)
+    elif kind == "cross":
+        for dy in (5, -5):
+            pygame.draw.line(
+                surface, color, (x - 5, y - dy), (x + 5, y + dy), 2
+            )
+    elif kind == "arrow":
+        pygame.draw.line(surface, color, (x - 10, y), (x + 6, y), 2)
+        pygame.draw.circle(surface, color, (x + 7, y), 3)
+    elif kind == "hairline":
+        pygame.draw.line(surface, color, (x, y - 6), (x, y + 6), 1)
+    elif kind == "faded":
+        for i, dy in enumerate((-4, 0, 4)):
+            shade = blend(color, PANEL, 0.25 + 0.25 * i)
+            pygame.draw.line(
+                surface, shade, (x - 10, y + dy), (x + 10, y + dy), 2
+            )
+    else:
+        raise ValueError(f"unknown legend mark: {kind!r}")
+
+
+def blend(color: Color, background: Color, alpha: float) -> Color:
+    """``color`` drawn at opacity ``alpha`` over ``background``."""
+    return tuple(  # type: ignore[return-value]
+        round(alpha * c + (1.0 - alpha) * b)
+        for c, b in zip(color, background, strict=True)
+    )
+
+
+def draw_legend(
+    surface: pygame.Surface,
+    font: pygame.font.Font,
+    rect: tuple[int, int, int, int],
+    items: list[tuple[str, Color, str]],
+    columns: int | None = None,
+) -> None:
+    """Draw a boxed legend filling ``rect``.
+
+    Parameters
+    ----------
+    surface : pygame.Surface
+        Target surface.
+    font : pygame.font.Font
+        Font for the entries.
+    rect : tuple of int
+        ``(left, top, width, height)`` of the box, in pixels.
+    items : list of (str, Color, str)
+        ``(kind, color, text)`` per entry, filled row by row; ``kind`` is
+        one of ``"line"``, ``"dashed"``, ``"dot"``, ``"cross"``,
+        ``"arrow"``, ``"hairline"``, ``"faded"``.
+    columns : int, optional
+        Entries per row, in equal-width cells. If not given, all entries
+        go in one row, each as wide as it needs, with equal gaps of at
+        most 24 px (for short, wide boxes).
+    """
+    import pygame
+
+    box = pygame.Rect(rect)
+    pygame.draw.rect(surface, PANEL, box)
+    pygame.draw.rect(surface, GRID, box, width=1)
+    pad, mark = 6, 20
+    if columns is None:
+        widths = [mark + 4 + font.size(t)[0] for *_, t in items]
+        spare = (box.w - 2 * pad - sum(widths)) / max(len(items) - 1, 1)
+        gap = min(spare, 24.0)  # few entries stay together, left-aligned
+        left = float(box.left + pad)
+        for (kind, color, text), w in zip(items, widths, strict=True):
+            x = round(left)
+            _swatch(surface, kind, color, (x + mark // 2, box.centery))
+            draw_text(
+                surface, text, (x + mark + 4, box.centery), font, TEXT,
+                "midleft",
+            )
+            left += w + gap
+        return
+    rows = math.ceil(len(items) / columns)
+    cell_w = (box.w - 2 * pad) // columns
+    cell_h = (box.h - 2 * pad) / rows
+    for i, (kind, color, text) in enumerate(items):
+        row, col = divmod(i, columns)
+        left = box.left + pad + col * cell_w
+        mid_y = round(box.top + pad + (row + 0.5) * cell_h)
+        _swatch(surface, kind, color, (left + mark // 2, mid_y))
+        draw_text(
+            surface, text, (left + mark + 6, mid_y), font, TEXT, "midleft"
+        )

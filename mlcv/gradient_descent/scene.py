@@ -1,8 +1,12 @@
 """The three plot panels of the ``mlcv gd`` window.
 
-Left: data, the true line and the current estimate with its residuals.
-Middle top: RSS contours over ``(beta0, beta1)`` with the descent path.
-Middle bottom: RSS per step on a log scale.
+Left (p1): data, the true line and the current estimate with its residuals.
+Middle top (p3): RSS contours over ``(beta0, beta1)`` with the descent path.
+Middle bottom (p4): RSS per step on a log scale.
+
+Each panel takes the area given on the "Interfaces" slide (no outline is
+drawn). Inside it, top to bottom: the title, the plot with its ticks and
+axis labels, and the legend.
 """
 
 from __future__ import annotations
@@ -18,8 +22,10 @@ from mlcv.gradient_descent._pygame_draw import (
     Color,
     Fonts,
     Viewport,
+    blend,
     dashed_line,
     draw_axes,
+    draw_legend,
     draw_text,
     greys,
     padded,
@@ -39,10 +45,42 @@ DATA: Color = (60, 59, 56)
 ESTIMATE: Color = (226, 102, 30)
 TRUE: Color = (68, 103, 143)
 MINIMUM: Color = TEXT
+_RESIDUAL_ALPHA = 90  # opacity (of 255) of the residual lines
 
-_DATA_RECT = (80, 70, 470, 560)
-_CONTOUR_RECT = (660, 70, 260, 260)
-_LOSS_RECT = (660, 410, 260, 220)
+# Panels (left, top, width, height), sizes as on the "Interfaces" slide.
+# They bound the text placement; no outline is drawn.
+_DATA_PANEL = (15, 96, 500, 600)  # p1
+_CONTOUR_PANEL = (524, 96, 400, 290)  # p3
+_LOSS_PANEL = (524, 406, 400, 290)  # p4
+# Plot areas inside them; titles, ticks and axis labels go around these.
+_DATA_RECT = (70, 132, 430, 420)
+# (Left edges leave room for wide tick labels such as "-4000".)
+_CONTOUR_RECT = (600, 132, 320, 150)
+_LOSS_RECT = (600, 442, 320, 150)
+# Legends, sizes as on the slide: p1.1 450x60, p3.1 and p4.1 300x20.
+_DATA_LEGEND_RECT = (40, 601, 450, 60)
+_CONTOUR_LEGEND_RECT = (546, 338, 300, 20)
+_LOSS_LEGEND_RECT = (546, 648, 300, 20)
+
+# Legend entries per panel: (mark kind, colour, text). The p3.1 entries
+# are short so that one row fits the slide's 300 px.
+_DATA_LEGEND = [
+    ("line", ESTIMATE, "Estimate"),
+    ("dashed", TRUE, "True line"),
+    ("dot", DATA, "Data"),
+    ("hairline", blend(ESTIMATE, PANEL, _RESIDUAL_ALPHA / 255), "Residuals"),
+    ("faded", ESTIMATE, "Recent estimates"),
+]
+_CONTOUR_LEGEND = [
+    ("line", ESTIMATE, "Path"),
+    ("dot", TRUE, "True β"),
+    ("cross", MINIMUM, "Minimum"),
+    ("arrow", TEXT, "Next step"),
+]
+_LOSS_LEGEND = [
+    ("line", ESTIMATE, "RSS per step"),
+    ("dashed", MINIMUM, "Minimum RSS"),
+]
 
 
 class Scene:
@@ -79,7 +117,10 @@ class Scene:
         self.rss_star = rss_loss(self.beta_star, x, y).item()
 
         self.data_vp = Viewport(_DATA_RECT, padded(x), padded(y))
-        b0_range, b1_range = loss_window(x, y, history)
+        _, _, c_width, c_height = _CONTOUR_RECT
+        b0_range, b1_range = loss_window(
+            x, y, history, aspect=c_width / c_height
+        )
         self.contour_vp = Viewport(_CONTOUR_RECT, b0_range, b1_range)
 
         log_loss = np.log10(np.maximum(history.loss, 1e-12))  # (1, T + 1)
@@ -124,7 +165,7 @@ class Scene:
         pygame.draw.rect(surface, PANEL, vp.rect)
         draw_axes(
             surface, vp, self.fonts, "Data: true line vs estimate", "x", "y",
-            grid=True,
+            grid=True, bounds=_DATA_PANEL,
         )
         surface.set_clip(pygame.Rect(vp.rect))
 
@@ -148,7 +189,7 @@ class Scene:
             )
         for xi, yi in self.points:
             pygame.draw.line(
-                overlay, (*ESTIMATE, 90), vp.to_px(xi, yi),
+                overlay, (*ESTIMATE, _RESIDUAL_ALPHA), vp.to_px(xi, yi),
                 vp.to_px(xi, b1 * xi + b0), 1,
             )
         surface.blit(overlay, (0, 0))
@@ -160,6 +201,10 @@ class Scene:
         for xi, yi in self.points:
             pygame.draw.circle(surface, DATA, vp.to_px(xi, yi), 4)
         surface.set_clip(None)
+        draw_legend(
+            surface, self.fonts.small, _DATA_LEGEND_RECT, _DATA_LEGEND,
+            columns=3,
+        )
 
     def _draw_contour(self, surface: pygame.Surface, step: int) -> None:
         import pygame
@@ -168,7 +213,8 @@ class Scene:
         surface.blit(self.heatmap, vp.rect[:2])
         draw_axes(
             surface, vp, self.fonts, "RSS contours", "β0 (intercept)",
-            "β1 (slope)", grid=False,
+            "β1 (slope)", grid=False, bounds=_CONTOUR_PANEL,
+            label_font=self.fonts.small,
         )
         surface.set_clip(pygame.Rect(vp.rect))
 
@@ -196,6 +242,9 @@ class Scene:
         pygame.draw.circle(surface, ESTIMATE, path[-1], 6)
         pygame.draw.circle(surface, TEXT, path[-1], 6, 2)
         surface.set_clip(None)
+        draw_legend(
+            surface, self.fonts.tiny, _CONTOUR_LEGEND_RECT, _CONTOUR_LEGEND
+        )
 
     def _draw_loss(self, surface: pygame.Surface, step: int) -> None:
         import pygame
@@ -203,8 +252,9 @@ class Scene:
         vp = self.loss_vp
         pygame.draw.rect(surface, PANEL, vp.rect)
         draw_axes(
-            surface, vp, self.fonts, "RSS per step", "step", "RSS",
-            grid=True, log_v=True,
+            surface, vp, self.fonts, "RSS per step", "Step", "RSS",
+            grid=True, log_v=True, bounds=_LOSS_PANEL,
+            label_font=self.fonts.small,
         )
         surface.set_clip(pygame.Rect(vp.rect))
 
@@ -213,7 +263,7 @@ class Scene:
         _, py = vp.to_px(0.0, log_star)
         dashed_line(surface, MINIMUM, (left, py), (left + width, py), 6, 1)
         draw_text(
-            surface, "min", (left + width - 4, py - 2), self.fonts.small,
+            surface, "Min", (left + width - 4, py - 2), self.fonts.small,
             MINIMUM, "bottomright",
         )
 
@@ -222,3 +272,4 @@ class Scene:
             pygame.draw.lines(surface, ESTIMATE, False, points, 2)
         pygame.draw.circle(surface, ESTIMATE, points[-1], 4)
         surface.set_clip(None)
+        draw_legend(surface, self.fonts.tiny, _LOSS_LEGEND_RECT, _LOSS_LEGEND)

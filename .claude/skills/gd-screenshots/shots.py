@@ -68,13 +68,13 @@ def main() -> None:
     pygame.init()
     screen = pygame.display.set_mode(WINDOW)
     real_mouse = pygame.mouse.get_pos
-    pygame.mouse.get_pos = lambda: (0, 0)  # keep the mouse off the button
+    pygame.mouse.get_pos = lambda: (0, 0)  # keep the mouse off the buttons
 
     def shot(app: _App, name: str) -> None:
         app.draw(screen)
         pygame.image.save(screen, out / f"{name}.png")
         print(f"{name}: state={app.state.name} step={app.step} "
-              f"error={app.error!r}")
+              f"invalid={[n for n, f in app.fields.items() if f.invalid]}")
 
     app = new_app()
     shot(app, "1_ready")
@@ -87,7 +87,7 @@ def main() -> None:
     shot(app, "3_invalid")
 
     app = new_app()
-    click(app, center(app.button.rect))
+    click(app, center(app.buttons["play"].rect))
     app.update(2.05)
     key(app, pygame.K_p)
     shot(app, "4_paused")
@@ -96,12 +96,12 @@ def main() -> None:
     shot(app, "5_done")
 
     app = new_app(n_steps=300, lr=0.005)
-    click(app, center(app.button.rect))
+    click(app, center(app.buttons["play"].rect))
     app.update(100.0)
     shot(app, "6_diverged")
 
     app = new_app()
-    pygame.mouse.get_pos = lambda: center(app.button.rect)
+    pygame.mouse.get_pos = lambda: center(app.buttons["play"].rect)
     shot(app, "7_hover")
 
     pygame.mouse.get_pos = real_mouse
