@@ -50,20 +50,19 @@ _RESIDUAL_ALPHA = 90  # opacity (of 255) of the residual lines
 # Panels (left, top, width, height), sizes as on the "Interfaces" slide.
 # They bound the text placement; no outline is drawn.
 _DATA_PANEL = (15, 96, 500, 600)  # p1
-_CONTOUR_PANEL = (524, 96, 400, 290)  # p3
-_LOSS_PANEL = (524, 406, 400, 290)  # p4
+_CONTOUR_PANEL = (524, 96, 400, 300)  # p3
+_LOSS_PANEL = (524, 396, 400, 300)  # p4
 # Plot areas inside them; titles, ticks and axis labels go around these.
 _DATA_RECT = (70, 132, 430, 420)
 # (Left edges leave room for wide tick labels such as "-4000".)
-_CONTOUR_RECT = (600, 132, 320, 150)
-_LOSS_RECT = (600, 442, 320, 150)
-# Legends, sizes as on the slide: p1.1 450x60, p3.1 and p4.1 300x20.
+_CONTOUR_RECT = (600, 132, 320, 160)
+_LOSS_RECT = (600, 432, 320, 160)
+# Legends, sizes as on the slide: p1.1 450x60, p3.1 and p4.1 360x20.
 _DATA_LEGEND_RECT = (40, 601, 450, 60)
-_CONTOUR_LEGEND_RECT = (546, 338, 300, 20)
-_LOSS_LEGEND_RECT = (546, 648, 300, 20)
+_CONTOUR_LEGEND_RECT = (546, 348, 360, 20)
+_LOSS_LEGEND_RECT = (546, 648, 360, 20)
 
-# Legend entries per panel: (mark kind, colour, text). The p3.1 entries
-# are short so that one row fits the slide's 300 px.
+# Legend entries per panel: (mark kind, colour, text).
 _DATA_LEGEND = [
     ("line", ESTIMATE, "Estimate"),
     ("dashed", TRUE, "True line"),
@@ -72,14 +71,14 @@ _DATA_LEGEND = [
     ("faded", ESTIMATE, "Recent estimates"),
 ]
 _CONTOUR_LEGEND = [
-    ("line", ESTIMATE, "Path"),
+    ("line", ESTIMATE, "Descent path"),
     ("dot", TRUE, "True β"),
-    ("cross", MINIMUM, "Minimum"),
+    ("cross", MINIMUM, "RSS min"),
     ("arrow", TEXT, "Next step"),
 ]
 _LOSS_LEGEND = [
     ("line", ESTIMATE, "RSS per step"),
-    ("dashed", MINIMUM, "Minimum RSS"),
+    ("dashed", MINIMUM, "RSS min"),
 ]
 
 
