@@ -77,7 +77,16 @@ class Viewport:
     v_range: tuple[float, float]
 
     def to_px(self, u: float, v: float) -> tuple[int, int]:
-        """Pixel position of data point ``(u, v)``, with ``v`` pointing up."""
+        """Whole-pixel position of data point ``(u, v)``.
+
+        For dots and for horizontal or vertical lines, which are crispest
+        on whole pixels; use ``to_subpx`` for sloped lines.
+        """
+        px, py = self.to_subpx(u, v)
+        return round(px), round(py)
+
+    def to_subpx(self, u: float, v: float) -> tuple[float, float]:
+        """Exact position of ``(u, v)`` in pixels, ``v`` pointing up."""
         left, top, width, height = self.rect
         (u0, u1), (v0, v1) = self.u_range, self.v_range
         px = left + (u - u0) / (u1 - u0) * width
@@ -85,10 +94,7 @@ class Viewport:
         lim = COORD_LIMIT
         # Plain min/max: np.clip on single numbers is ~5 µs per call, and
         # this runs for every path point on every frame.
-        return (
-            min(max(round(px), -lim), lim),
-            min(max(round(py), -lim), lim),
-        )
+        return min(max(px, -lim), lim), min(max(py, -lim), lim)
 
 
 def padded(
@@ -280,11 +286,59 @@ def _tick_texts(values: list[float]) -> list[str]:
     return texts
 
 
+def polyline(
+    surface: pygame.Surface,
+    color: Color,
+    points: list[tuple[float, float]],
+    width: int = 2,
+) -> None:
+    """Draw a smooth line through ``points``, inside the clip area.
+
+    Parameters
+    ----------
+    surface : pygame.Surface
+        Target surface; its clip area should be set to the plot's.
+    color : Color
+        Line colour.
+    points : list of tuple of float
+        Exact pixel positions, from ``Viewport.to_subpx``; at least one.
+    width : int
+        Line thickness in pixels.
+
+    Notes
+    -----
+    The line is drawn 4 times larger on its own layer, then shrunk, so its
+    edges are smoothed once. Joining ``pygame.draw.aaline`` segments would
+    smooth every joint twice, which shows as marks along a dense curve.
+    """
+    import pygame
+
+    # Points under 1 px apart add nothing visible; long runs have thousands.
+    kept = [points[0]]
+    for point in points[1:]:
+        if math.dist(kept[-1], point) >= 1.0:
+            kept.append(point)
+    kept.append(points[-1])
+
+    scale = 4
+    area = surface.get_clip()
+    layer = pygame.Surface((area.w * scale, area.h * scale), pygame.SRCALPHA)
+    layer.fill((*color, 0))  # transparent, but edges blend with ``color``
+    large = [  # + 0.5: a pixel's position is its centre
+        ((px - area.x + 0.5) * scale, (py - area.y + 0.5) * scale)
+        for px, py in kept
+    ]
+    pygame.draw.lines(layer, color, False, large, width * scale)
+    for point in large:  # round joints
+        pygame.draw.circle(layer, color, point, width * scale / 2)
+    surface.blit(pygame.transform.smoothscale(layer, area.size), area)
+
+
 def dashed_line(
     surface: pygame.Surface,
     color: Color,
-    start: tuple[int, int],
-    end: tuple[int, int],
+    start: tuple[float, float],
+    end: tuple[float, float],
     dash: int = 10,
     width: int = 2,
 ) -> None:
@@ -301,7 +355,7 @@ def dashed_line(
         e = min(s + dash, length)
         a = (x0 + ux * s, y0 + uy * s)
         b = (x0 + ux * e, y0 + uy * e)
-        pygame.draw.line(surface, color, a, b, width)
+        pygame.draw.aaline(surface, color, a, b, width)
 
 
 def _swatch(
@@ -316,15 +370,15 @@ def _swatch(
     elif kind == "dashed":
         dashed_line(surface, color, (x - 10, y), (x + 10, y), 4, 2)
     elif kind == "dot":
-        pygame.draw.circle(surface, color, (x, y), 4)
+        pygame.draw.aacircle(surface, color, (x, y), 4)
     elif kind == "cross":
         for dy in (5, -5):
-            pygame.draw.line(
+            pygame.draw.aaline(
                 surface, color, (x - 5, y - dy), (x + 5, y + dy), 2
             )
     elif kind == "arrow":
         pygame.draw.line(surface, color, (x - 10, y), (x + 6, y), 2)
-        pygame.draw.circle(surface, color, (x + 7, y), 3)
+        pygame.draw.aacircle(surface, color, (x + 7, y), 3)
     elif kind == "hairline":
         pygame.draw.line(surface, color, (x, y - 6), (x, y + 6), 1)
     elif kind == "faded":
