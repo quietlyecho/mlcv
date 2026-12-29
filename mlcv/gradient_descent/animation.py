@@ -26,6 +26,7 @@ from mlcv.gradient_descent._pygame_draw import (
     ERROR,
     GRID,
     MUTED,
+    PANEL,
     TEXT,
     WINDOW,
     Color,
@@ -58,17 +59,19 @@ _BOXES = {  # (top, height) of each outlined group
     "parameters": (148, 108),  # p2.a
     "hyperparameters": (269, 100),  # p2.b
     "visualization": (383, 70),  # p2.c
-    "status": (466, 80),  # p2.d (taller than the slide, for its header)
+    "status": (466, 98),  # p2.d
 }
 _TITLES = {  # section titles: (text, top)
     "parameters": ("Parameters", 156),
     "hyperparameters": ("Hyper-parameters", 277),
+    "visualization": ("Other settings", 391),
+    "status": ("Progress monitor", 474),
 }
 _ROWS = {  # cell top edges
     "beta0": 200, "beta1": 224,
     "steps": 308, "lr": 336,
-    "interval": 408,
-    "step_now": 492, "cost": 518,
+    "interval": 418,
+    "step_now": 512, "cost": 536,
 }
 
 # Holding an arrow key or step button: first repeat after the delay, then
@@ -363,14 +366,13 @@ class _App:
     ) -> None:
         """A read-only value, boxed in column ``col`` of row ``row``.
 
-        The box keeps its right edge and grows leftward if the text is too
+        The box keeps its left edge and grows rightward if the text is too
         wide; ``alert`` outlines it in red.
         """
         import pygame
 
-        right = _COLS[col] + _CELL_W
         width = max(_CELL_W, self.fonts.small.size(text)[0] + 12)
-        rect = pygame.Rect(right - width, _ROWS[row], width, _CELL_H)
+        rect = pygame.Rect(_COLS[col], _ROWS[row], width, _CELL_H)
         border = ERROR if alert else GRID
         pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
         draw_text(
@@ -390,6 +392,10 @@ class _App:
             live = TEXT
         else:
             live = ERROR if alert else _LIVE
+        # p2.d only reports, so its background is lighter than the others'.
+        pygame.draw.rect(
+            surface, PANEL, _box_rect("status"), border_radius=4
+        )
         for name in _BOXES:
             pygame.draw.rect(
                 surface, GRID, _box_rect(name), width=1, border_radius=4
@@ -433,16 +439,16 @@ class _App:
         total = int(self.fields["steps"].value)
         draw_text(
             surface, "Current",
-            (_COLS["current"] + _CELL_W // 2, _ROWS["step_now"] - 4),
+            (_COLS["init"] + _CELL_W // 2, _ROWS["step_now"] - 4),
             fonts.small, MUTED, "midbottom",
         )
         label("Iterating step", "step_now")
         self._cell(
-            surface, "current", "step_now", f"{step}/{total}", live, alert
+            surface, "init", "step_now", f"{step}/{total}", live, alert
         )
         label("Cost function value", "cost")
         self._cell(
-            surface, "current", "cost", f"{h.loss[0, step]:.6g}", live, alert
+            surface, "init", "cost", f"{h.loss[0, step]:.6g}", live, alert
         )
 
         self._sync_buttons()
