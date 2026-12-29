@@ -134,22 +134,14 @@ class _App:
             return (_COLS["init"], _ROWS[row], _CELL_W, _CELL_H)
 
         self.fields = {
-            "beta0": NumberField(
-                cell("beta0"), beta0_init, lo=-1e6, hi=1e6, name="Init β0"
-            ),
-            "beta1": NumberField(
-                cell("beta1"), beta1_init, lo=-1e6, hi=1e6, name="Init β1"
-            ),
+            "beta0": NumberField(cell("beta0"), beta0_init, lo=-1e6, hi=1e6),
+            "beta1": NumberField(cell("beta1"), beta1_init, lo=-1e6, hi=1e6),
             "steps": NumberField(
-                cell("steps"), n_steps, integer=True, lo=1, hi=10_000,
-                name="Total iterating steps",
+                cell("steps"), n_steps, integer=True, lo=1, hi=10_000
             ),
-            "lr": NumberField(
-                cell("lr"), lr, lo=1e-12, hi=1e6, name="Learning rate"
-            ),
+            "lr": NumberField(cell("lr"), lr, lo=1e-12, hi=1e6),
             "interval": NumberField(
-                cell("interval"), interval, lo=0.01, hi=10.0,
-                name="Time interval",
+                cell("interval"), interval, lo=0.01, hi=10.0
             ),
         }
         # One row, in the order of the "Interfaces" slide.
@@ -160,8 +152,6 @@ class _App:
             "next": Button(_button_rect(3), "Next step\n(→)"),
             "quit": Button(_button_rect(4), "Quit\n(q)"),
         }
-        # The last rejected entry's reason; the field itself shows it in red.
-        self.error: str | None = None
         self.held: str | None = None  # "prev" or "next" while held down
         self.hold_by: set[str] = set()  # "key" and/or "mouse" holding it
         self.repeat_in = 0.0  # seconds until its next repeat
@@ -171,7 +161,7 @@ class _App:
     # -- state -------------------------------------------------------------
 
     def _enter(self, state: _State) -> None:
-        self.state, self.error = state, None
+        self.state = state
         editable = {
             _State.READY: set(self.fields),
             _State.PAUSED: {"interval"},
@@ -203,8 +193,7 @@ class _App:
         """Commit the field being edited; return True if it was rejected."""
         for name, f in self.fields.items():
             if f.focused:
-                self.error = f.commit()
-                if self.error is not None:
+                if not f.commit():
                     return True
                 if name != "interval":
                     self._rebuild()
@@ -317,7 +306,6 @@ class _App:
                 return True
             if event.key == pygame.K_ESCAPE:
                 focused.cancel()
-                self.error = None
                 return True
             if focused.edit(event):
                 return True
@@ -364,21 +352,26 @@ class _App:
 
     # -- drawing -------------------------------------------------------------
 
-    def _value_cell(
+    def _cell(
         self,
         surface: pygame.Surface,
+        col: str,
         row: str,
         text: str,
         color: Color = TEXT,
+        alert: bool = False,
     ) -> None:
-        """A read-only value, boxed, right-aligned to the Current column;
-        it grows leftward if the text is wide."""
+        """A read-only value, boxed in column ``col`` of row ``row``.
+
+        The box keeps its right edge and grows leftward if the text is too
+        wide; ``alert`` outlines it in red.
+        """
         import pygame
 
-        right = _COLS["current"] + _CELL_W
+        right = _COLS[col] + _CELL_W
         width = max(_CELL_W, self.fonts.small.size(text)[0] + 12)
         rect = pygame.Rect(right - width, _ROWS[row], width, _CELL_H)
-        border = ERROR if color == ERROR else GRID
+        border = ERROR if alert else GRID
         pygame.draw.rect(surface, border, rect, width=1, border_radius=4)
         draw_text(
             surface, text, (rect.right - 6, rect.centery), self.fonts.small,
@@ -389,12 +382,14 @@ class _App:
         import pygame
 
         fonts, h, step = self.fonts, self.history, self.step
-        # Changing values: dark grey before Start, then orange (red if the
-        # run diverged).
-        if self.state is _State.READY:
+        # Changing values: dark grey before Start, then orange (red, with
+        # red outlines, if the run diverged).
+        started = self.state is not _State.READY
+        alert = started and h.diverged
+        if not started:
             live = TEXT
         else:
-            live = ERROR if h.diverged else _LIVE
+            live = ERROR if alert else _LIVE
         for name in _BOXES:
             pygame.draw.rect(
                 surface, GRID, _box_rect(name), width=1, border_radius=4
@@ -420,17 +415,10 @@ class _App:
             draw_text(
                 surface, f"β{i}", (_TEXT_X, mid), fonts.small, TEXT, "midleft"
             )
-            for col, value, color in (
-                ("true", self.true_beta[i], TEXT),
-                ("current", h.beta[i, step], live),
-            ):
-                rect = pygame.Rect(_COLS[col], _ROWS[row], _CELL_W, _CELL_H)
-                pygame.draw.rect(surface, GRID, rect, width=1, border_radius=4)
-                text = _fit_number(value, fonts.small, _CELL_W - 12)
-                draw_text(
-                    surface, text, (rect.right - 6, rect.centery),
-                    fonts.small, color, "midright",
-                )
+            fit = _fit_number(self.true_beta[i], fonts.small, _CELL_W - 12)
+            self._cell(surface, "true", row, fit)
+            fit = _fit_number(h.beta[i, step], fonts.small, _CELL_W - 12)
+            self._cell(surface, "current", row, fit, live, alert)
 
         # Hyperparameters (p2.b) and visualization settings (p2.c).
         label("Total iterating steps", "steps")
@@ -449,9 +437,13 @@ class _App:
             fonts.small, MUTED, "midbottom",
         )
         label("Iterating step", "step_now")
-        self._value_cell(surface, "step_now", f"{step}/{total}", live)
+        self._cell(
+            surface, "current", "step_now", f"{step}/{total}", live, alert
+        )
         label("Cost function value", "cost")
-        self._value_cell(surface, "cost", f"{h.loss[0, step]:.6g}", live)
+        self._cell(
+            surface, "current", "cost", f"{h.loss[0, step]:.6g}", live, alert
+        )
 
         self._sync_buttons()
         mouse = pygame.mouse.get_pos()

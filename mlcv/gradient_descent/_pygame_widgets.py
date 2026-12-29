@@ -48,8 +48,6 @@ class NumberField:
         Accept whole numbers only.
     lo, hi : float
         Inclusive bounds for a valid value.
-    name : str
-        Used in error messages.
     enabled : bool
         Whether the field can be focused and edited.
     """
@@ -59,7 +57,6 @@ class NumberField:
     integer: bool = False
     lo: float = -math.inf
     hi: float = math.inf
-    name: str = "value"
     enabled: bool = True
     focused: bool = field(default=False, init=False)
     text: str = field(default="", init=False)
@@ -83,37 +80,34 @@ class NumberField:
         """Stop editing and keep the old value."""
         self.focused = self.invalid = False
 
-    def commit(self) -> str | None:
+    def commit(self) -> bool:
         """Store the typed value if it is valid, and stop editing.
 
         A rejected entry leaves the field in edit mode, marked invalid.
 
         Returns
         -------
-        str or None
-            An error message if the text was rejected, else None.
+        bool
+            True if the value was accepted.
         """
-        error = self._check()
-        if error is None:
-            value = float(self.text)
-            self.value = int(value) if self.integer else value
-            self.focused = False
-        self.invalid = error is not None
-        return error
+        value = self._parse()
+        self.invalid = value is None
+        if value is not None:
+            self.value, self.focused = value, False
+        return not self.invalid
 
-    def _check(self) -> str | None:
-        """Why the typed text is not a valid value, or None if it is."""
+    def _parse(self) -> float | None:
+        """The typed text as a valid value, or None if it isn't one: not a
+        number, not finite, not whole when ``integer``, or out of bounds."""
         try:
             value = float(self.text)
         except ValueError:
-            return f"{self.name}: '{self.text}' is not a number"
-        if not math.isfinite(value):
-            return f"{self.name}: must be finite"
-        if self.integer and value != int(value):
-            return f"{self.name}: must be a whole number"
-        if not self.lo <= value <= self.hi:
-            return f"{self.name}: must be between {self.lo:g} and {self.hi:g}"
-        return None
+            return None
+        if not math.isfinite(value) or not self.lo <= value <= self.hi:
+            return None
+        if self.integer:
+            return int(value) if value == int(value) else None
+        return value
 
     def edit(self, event: pygame.event.Event) -> bool:
         """Apply a key press to the text being typed.

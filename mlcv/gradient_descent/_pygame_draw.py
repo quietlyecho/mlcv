@@ -83,9 +83,11 @@ class Viewport:
         px = left + (u - u0) / (u1 - u0) * width
         py = top + (1.0 - (v - v0) / (v1 - v0)) * height
         lim = COORD_LIMIT
+        # Plain min/max: np.clip on single numbers is ~5 µs per call, and
+        # this runs for every path point on every frame.
         return (
-            int(np.clip(round(px), -lim, lim)),
-            int(np.clip(round(py), -lim, lim)),
+            min(max(round(px), -lim), lim),
+            min(max(round(py), -lim), lim),
         )
 
 

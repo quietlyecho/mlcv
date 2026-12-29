@@ -74,7 +74,7 @@ def main() -> None:
         app.draw(screen)
         pygame.image.save(screen, out / f"{name}.png")
         print(f"{name}: state={app.state.name} step={app.step} "
-              f"error={app.error!r}")
+              f"invalid={[n for n, f in app.fields.items() if f.invalid]}")
 
     app = new_app()
     shot(app, "1_ready")
