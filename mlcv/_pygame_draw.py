@@ -1,7 +1,6 @@
 """Generic pygame-ce drawing helpers: theme, viewport, text and axes.
 
-Nothing here is specific to gradient descent. Once a second concept needs
-these helpers, this module can move up to ``mlcv/`` unchanged.
+Shared by every concept; nothing here is specific to one of them.
 
 pygame is imported inside each function so that importing this module does
 not require pygame-ce; only drawing does.
@@ -29,6 +28,7 @@ GRID: Color = (216, 213, 206)
 MUTED: Color = (101, 99, 93)
 TEXT: Color = (38, 38, 36)
 ERROR: Color = (161, 29, 43)
+ACCENT: Color = (226, 102, 30)  # current estimate, focused field, hover
 COORD_LIMIT = 10_000  # clamp pixel coords so huge values can't overflow
 
 _FONT_DIR = files("mlcv") / "assets" / "fonts"
@@ -358,6 +358,57 @@ def dashed_line(
         pygame.draw.aaline(surface, color, a, b, width)
 
 
+def draw_cross(
+    surface: pygame.Surface,
+    color: Color,
+    center: tuple[int, int],
+    arm: int,
+    width: int,
+) -> None:
+    """Draw an x-shaped mark reaching ``arm`` pixels from ``center``."""
+    import pygame
+
+    x, y = center
+    for dy in (arm, -arm):
+        pygame.draw.aaline(
+            surface, color, (x - arm, y - dy), (x + arm, y + dy), width
+        )
+
+
+def draw_path(
+    surface: pygame.Surface,
+    color: Color,
+    path: list[tuple[float, float]],
+    next_point: tuple[int, int] | None = None,
+) -> None:
+    """Draw an optimiser's path, one dot per step, and its next step.
+
+    Parameters
+    ----------
+    surface : pygame.Surface
+        Target surface; its clip area should be set to the plot's.
+    color : Color
+        Colour of the path.
+    path : list of tuple of float
+        Exact pixel positions from the start to the current point, which
+        gets a larger, outlined dot.
+    next_point : tuple of int, optional
+        Where the next step will land; no preview if not given.
+    """
+    import pygame
+
+    polyline(surface, color, path)
+    # One dot per pixel, however many steps share it.
+    dots = [(round(px), round(py)) for px, py in path]
+    for dot in set(dots[:-1]):
+        pygame.draw.aacircle(surface, color, dot, 2)
+    if next_point is not None:
+        pygame.draw.aaline(surface, TEXT, dots[-1], next_point, 2)
+        pygame.draw.aacircle(surface, TEXT, next_point, 3)
+    pygame.draw.aacircle(surface, color, dots[-1], 6)
+    pygame.draw.aacircle(surface, TEXT, dots[-1], 6, 2)
+
+
 def _swatch(
     surface: pygame.Surface, kind: str, color: Color, mid: tuple[int, int]
 ) -> None:
@@ -372,10 +423,9 @@ def _swatch(
     elif kind == "dot":
         pygame.draw.aacircle(surface, color, (x, y), 4)
     elif kind == "cross":
-        for dy in (5, -5):
-            pygame.draw.aaline(
-                surface, color, (x - 5, y - dy), (x + 5, y + dy), 2
-            )
+        draw_cross(surface, color, (x, y), arm=5, width=2)
+    elif kind == "block":
+        pygame.draw.rect(surface, color, (x - 10, y - 6, 20, 12))
     elif kind == "arrow":
         pygame.draw.line(surface, color, (x - 10, y), (x + 6, y), 2)
         pygame.draw.aacircle(surface, color, (x + 7, y), 3)
@@ -419,7 +469,7 @@ def draw_legend(
     items : list of (str, Color, str)
         ``(kind, color, text)`` per entry, filled row by row; ``kind`` is
         one of ``"line"``, ``"dashed"``, ``"dot"``, ``"cross"``,
-        ``"arrow"``, ``"hairline"``, ``"faded"``.
+        ``"block"``, ``"arrow"``, ``"hairline"``, ``"faded"``.
     columns : int, optional
         Entries per row, in equal-width cells. If not given, all entries
         go in one row, each as wide as it needs, with equal gaps of at

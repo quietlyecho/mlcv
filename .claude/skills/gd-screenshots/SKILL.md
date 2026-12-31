@@ -61,7 +61,8 @@ Add options after `'gd'` in `sys.argv` to test them, e.g.
 
 ## Maintenance
 
-`shots.py` uses internals of `mlcv/gradient_descent/animation.py`:
-`_App(...)`'s constructor arguments, `app.fields[...]`, `app.buttons[...]`,
-`handle`, `update`, `draw`, `state`, `step` and each field's `invalid`. If
-those change, update the script to match.
+`shots.py` uses internals: `_App(...)`'s constructor arguments, from
+`mlcv/gradient_descent/animation.py`; and, from its base class in
+`mlcv/_pygame_app.py`, `app.fields[...]`, `app.buttons[...]`, `handle`,
+`update`, `draw`, `state`, `step` and each field's `invalid`. If those
+change, update the script to match.

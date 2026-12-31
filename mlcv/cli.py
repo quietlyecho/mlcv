@@ -6,11 +6,13 @@ import argparse
 from types import ModuleType
 
 from mlcv.gradient_descent import cli as gd_cli
+from mlcv.logistic_regression import cli as logreg_cli
 
 # One row per concept: subcommand, its aliases, and a module that provides
 # SUMMARY, DESCRIPTION, add_arguments(parser) and run(args).
 _CONCEPTS: list[tuple[str, list[str], ModuleType]] = [
     ("gd", ["gradient-descent"], gd_cli),
+    ("logreg", ["logistic-regression"], logreg_cli),
 ]
 
 
