@@ -18,6 +18,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from mlcv._geometry import equal_scale_window
+
 FloatArray = NDArray[np.float64]
 
 # A run counts as diverged once its loss grows this many times past the
@@ -325,10 +327,4 @@ def loss_window(
     """
     # (2, T + 2): every beta on the path, then the least-squares beta.
     betas = np.concat([history.beta, least_squares_fit(x, y)], axis=1)
-    lo = betas.min(axis=1, keepdims=True)  # (2, 1)
-    hi = betas.max(axis=1, keepdims=True)
-    mid = 0.5 * (lo + hi)
-    half = 0.5 * max((hi - lo).max().item(), 1.0) * (1.0 + 2.0 * pad)
-    half0, half1 = half * max(aspect, 1.0), half / min(aspect, 1.0)
-    b0_mid, b1_mid = mid[0, 0].item(), mid[1, 0].item()
-    return (b0_mid - half0, b0_mid + half0), (b1_mid - half1, b1_mid + half1)
+    return equal_scale_window(betas, pad=pad, aspect=aspect)

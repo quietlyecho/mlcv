@@ -10,7 +10,8 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from mlcv.gradient_descent._pygame_draw import (
+from mlcv._pygame_draw import (
+    ACCENT,
     ERROR,
     GRID,
     MUTED,
@@ -23,7 +24,6 @@ from mlcv.gradient_descent._pygame_draw import (
 if TYPE_CHECKING:
     import pygame
 
-_ACCENT: Color = (226, 102, 30)
 _BUTTON: Color = (60, 59, 56)
 _ON_ACCENT: Color = (28, 28, 26)
 _ALLOWED_CHARS = set("0123456789.-+eE")
@@ -139,7 +139,7 @@ class NumberField:
         rect = pygame.Rect(self.rect)
         if self.enabled:
             pygame.draw.rect(surface, PANEL, rect, border_radius=4)
-            border = _ACCENT if self.focused else MUTED
+            border = ACCENT if self.focused else MUTED
         else:
             border = GRID  # a faint outline: still a box, but read-only
         if self.invalid:
@@ -199,7 +199,7 @@ class Button:
         rect = pygame.Rect(self.rect)
         hovered = hovered and self.enabled
         if hovered:
-            fill, border, ink = _ACCENT, _ACCENT, _ON_ACCENT
+            fill, border, ink = ACCENT, ACCENT, _ON_ACCENT
         elif not self.enabled:
             fill, border, ink = PANEL, GRID, MUTED
         elif self.primary:

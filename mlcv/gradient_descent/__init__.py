@@ -11,13 +11,20 @@ core
 scene
     The three plot panels: data, RSS contours, RSS per step.
 animation
-    :func:`animate`: the window, its settings column and event loop.
+    :func:`animate`: opens the window.
 cli
     Options for the ``mlcv gd`` subcommand.
+
+Shared with the other concepts, in ``mlcv/``:
+
+_pygame_app
+    The window itself: settings column, states, keys and event loop.
 _pygame_draw
-    Generic pygame drawing helpers (viewport, text, axes, colormap).
+    Pygame drawing helpers (viewport, text, axes, colormap).
 _pygame_widgets
-    Generic pygame widgets (number field, button).
+    Pygame widgets (number field, button).
+_geometry
+    Limits of a plot window with equal scales (NumPy only).
 
 Usage
 -----

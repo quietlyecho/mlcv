@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from mlcv.gradient_descent._pygame_draw import (
+from mlcv._pygame_draw import (
+    ACCENT,
     BG,
     PANEL,
     TEXT,
@@ -25,7 +26,9 @@ from mlcv.gradient_descent._pygame_draw import (
     blend,
     dashed_line,
     draw_axes,
+    draw_cross,
     draw_legend,
+    draw_path,
     draw_text,
     greys,
     padded,
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
     import pygame
 
 DATA: Color = (60, 59, 56)
-ESTIMATE: Color = (226, 102, 30)
+ESTIMATE: Color = ACCENT
 TRUE: Color = (68, 103, 143)
 MINIMUM: Color = TEXT
 _RESIDUAL_ALPHA = 90  # opacity (of 255) of the residual lines
@@ -223,30 +226,18 @@ class Scene:
 
         pygame.draw.aacircle(surface, TRUE, vp.to_px(*self.true_beta), 6)
         pygame.draw.aacircle(surface, BG, vp.to_px(*self.true_beta), 6, 2)
-        cx, cy = vp.to_px(self.beta_star[0, 0], self.beta_star[1, 0])
-        for dx, dy in ((7, 7), (7, -7)):
-            pygame.draw.aaline(
-                surface, MINIMUM, (cx - dx, cy - dy), (cx + dx, cy + dy), 3
-            )
+        minimum = vp.to_px(self.beta_star[0, 0], self.beta_star[1, 0])
+        draw_cross(surface, MINIMUM, minimum, arm=7, width=3)
 
         path = [
             vp.to_subpx(b0, b1) for b0, b1 in h.beta[:, : step + 1].T.tolist()
         ]
-        polyline(surface, ESTIMATE, path)
-        # One dot per pixel, however many steps share it.
-        dots = [(round(px), round(py)) for px, py in path]
-        for dot in set(dots[:-1]):
-            pygame.draw.aacircle(surface, ESTIMATE, dot, 2)
-
         # Preview of the next update, beta - lr * grad.
+        tip = None
         if step < h.n_steps:
             nxt = h.beta[:, [step]] - h.lr * h.grad[:, [step]]  # (2, 1)
             tip = vp.to_px(nxt[0, 0], nxt[1, 0])
-            pygame.draw.aaline(surface, TEXT, dots[-1], tip, 2)
-            pygame.draw.aacircle(surface, TEXT, tip, 3)
-
-        pygame.draw.aacircle(surface, ESTIMATE, dots[-1], 6)
-        pygame.draw.aacircle(surface, TEXT, dots[-1], 6, 2)
+        draw_path(surface, ESTIMATE, path, tip)
         surface.set_clip(None)
         draw_legend(
             surface, self.fonts.tiny, _CONTOUR_LEGEND_RECT, _CONTOUR_LEGEND

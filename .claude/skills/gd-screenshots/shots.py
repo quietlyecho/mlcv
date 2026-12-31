@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 import pygame
 
-from mlcv.gradient_descent._pygame_draw import WINDOW
+from mlcv._pygame_draw import WINDOW
 from mlcv.gradient_descent.animation import _App
 from mlcv.gradient_descent.core import make_data
 

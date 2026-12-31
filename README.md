@@ -12,6 +12,7 @@ Install with pipx, then run a concept:
 pipx install git+https://github.com/quietlyecho/mlcv.git
 mlcv --help          # list concepts
 mlcv gd              # gradient descent
+mlcv logreg          # logistic regression
 mlcv gd --help       # its options
 ```
 
